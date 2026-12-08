@@ -15,6 +15,7 @@ import { useRouter } from "expo-router";
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import { useSession } from "../../src/store/session";
+import { FavoritesStore } from "../../src/store/favorites";
 
 export default function MoviesScreen() {
   const router = useRouter();
@@ -31,6 +32,15 @@ export default function MoviesScreen() {
   const [pinModalVisible, setPinModalVisible] = useState(false);
   const [enteredPin, setEnteredPin] = useState("");
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [favList, setFavList] = useState(() => FavoritesStore.getByType("movie"));
+
+  useEffect(() => {
+    FavoritesStore.init().then(() => setFavList(FavoritesStore.getByType("movie")));
+    const unsubscribe = FavoritesStore.subscribe(() => {
+      setFavList(FavoritesStore.getByType("movie"));
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (!catalog.vodLoaded || (catalog.vod || []).length === 0) {
@@ -52,17 +62,20 @@ export default function MoviesScreen() {
   const filteredMovies = useMemo(() => {
     let result = movies;
 
-    if (selectedCategory !== "all") {
-      result = result.filter((m) => String(m?.category_id) === String(selectedCategory));
+    if (selectedCategory === "favorites") {
+      const favIds = new Set(favList.map((f) => String(f.id)));
+      result = result.filter((m: any) => favIds.has(String(m?.stream_id || m?.id || "")));
+    } else if (selectedCategory !== "all") {
+      result = result.filter((m: any) => String(m?.category_id) === String(selectedCategory));
     }
 
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
-      result = result.filter((m) => m?.name && m.name.toLowerCase().includes(query));
+      result = result.filter((m: any) => m?.name && m.name.toLowerCase().includes(query));
     }
 
     return result;
-  }, [movies, selectedCategory, searchQuery]);
+  }, [movies, selectedCategory, searchQuery, favList]);
 
   const verifyPinAndExecute = (action: () => void) => {
     setPendingAction(() => action);
@@ -88,6 +101,23 @@ export default function MoviesScreen() {
     } else {
       action();
     }
+  };
+
+  const handleToggleFav = (
+    movieId: string | number,
+    movieName: string,
+    posterUri: string,
+    rawItem: any
+  ) => {
+    const id = String(movieId || "");
+    if (!id) return;
+    FavoritesStore.toggleFavorite({
+      id,
+      type: "movie",
+      title: movieName || "Filme sem nome",
+      logo: posterUri,
+      raw: rawItem,
+    });
   };
 
   const confirmPin = () => {
@@ -132,6 +162,17 @@ export default function MoviesScreen() {
           autoCorrect={false}
           autoCapitalize="none"
         />
+        {searchQuery.length > 0 && (
+          <Pressable
+            focusable={true}
+            accessible={true}
+            onPress={() => setSearchQuery("")}
+            hitSlop={8}
+            style={({ focused }) => [focused && styles.cardFocusedHighVis]}
+          >
+            <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.contentBody}>
@@ -144,7 +185,7 @@ export default function MoviesScreen() {
           <View style={styles.gridWrapper}>
             <FlatList
               data={filteredMovies}
-              keyExtractor={(item, idx) => `mov-${item?.stream_id || idx}-${idx}`}
+              keyExtractor={(item: any, idx) => `mov-${item?.stream_id || item?.id || idx}-${idx}`}
               numColumns={5}
               contentContainerStyle={styles.gridContainer}
               columnWrapperStyle={styles.columnWrapper}
@@ -153,19 +194,43 @@ export default function MoviesScreen() {
               maxToRenderPerBatch={15}
               windowSize={7}
               removeClippedSubviews={false}
-              renderItem={({ item }) => {
-                const posterUri = item?.stream_icon || (item as any)?.cover || "";
+              ListEmptyComponent={
+                <View style={styles.loadingContainer}>
+                  <Ionicons
+                    name={selectedCategory === "favorites" ? "star-outline" : "film-outline"}
+                    size={40}
+                    color="#FFD700"
+                  />
+                  <Text style={styles.loadingText}>
+                    {selectedCategory === "favorites"
+                      ? "Nenhum filme favorito ainda. Pressione e segure um filme para adicionar."
+                      : "Nenhum filme encontrado."}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }: { item: any }) => {
+                const movieId = String(item?.stream_id || item?.id || "");
+                const movieName = item?.name || item?.title || "Filme sem nome";
+                const posterUri = item?.stream_icon || item?.cover || "";
+                const isFav = FavoritesStore.isFavorite(movieId, "movie");
+
                 return (
                   <Pressable
                     focusable={true}
                     accessible={true}
-                    onPress={() => handleMoviePress(item.stream_id, item.name)}
+                    onPress={() => handleMoviePress(movieId, movieName)}
+                    onLongPress={() => handleToggleFav(movieId, movieName, posterUri, item)}
                     style={({ focused }) => [
                       styles.mediaCard,
                       isWideTv && { height: 215 },
                       focused && styles.cardFocusedHighVis,
                     ]}
                   >
+                    {isFav && (
+                      <View style={styles.favBadge}>
+                        <Ionicons name="star" size={12} color="#FFD700" />
+                      </View>
+                    )}
                     {posterUri ? (
                       <Image
                         source={{ uri: posterUri }}
@@ -182,7 +247,7 @@ export default function MoviesScreen() {
                       style={[styles.mediaTitle, isWideTv && { fontSize: 11.5 }]}
                       numberOfLines={1}
                     >
-                      {item.name}
+                      {movieName}
                     </Text>
                   </Pressable>
                 );
@@ -212,6 +277,27 @@ export default function MoviesScreen() {
                 ]}
               >
                 Todas
+              </Text>
+            </Pressable>
+
+            <Pressable
+              focusable={true}
+              accessible={true}
+              onPress={() => setSelectedCategory("favorites")}
+              style={({ focused }) => [
+                styles.catItem,
+                selectedCategory === "favorites" && styles.catItemActive,
+                focused && styles.catFocusedHighVis,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.catText,
+                  isWideTv && { fontSize: 13 },
+                  selectedCategory === "favorites" && styles.catTextActive,
+                ]}
+              >
+                ⭐ Favoritos ({favList.length})
               </Text>
             </Pressable>
 
@@ -327,7 +413,13 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, color: "#FFF", fontSize: 13, fontWeight: "700" },
   contentBody: { flex: 1, flexDirection: "row", gap: 16 },
   loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12 },
-  loadingText: { color: "#FFD700", fontSize: 13, fontWeight: "700" },
+  loadingText: {
+    color: "#FFD700",
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "center",
+    paddingHorizontal: 20,
+  },
   gridWrapper: { flex: 1 },
   gridContainer: { paddingBottom: 20, paddingTop: 4 },
   columnWrapper: { justifyContent: "space-between", marginBottom: 14 },
@@ -340,6 +432,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: "transparent",
     justifyContent: "space-between",
+    position: "relative",
   },
   cardFocusedHighVis: {
     borderColor: "#FFD700",
@@ -356,6 +449,15 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 215, 0, 0.24)",
     elevation: 12,
     zIndex: 99,
+  },
+  favBadge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    borderRadius: 10,
+    padding: 4,
+    zIndex: 10,
   },
   poster: { width: "100%", height: 152 },
   noPoster: {
