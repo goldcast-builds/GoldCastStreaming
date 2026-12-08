@@ -139,7 +139,13 @@ export default function SeriesDetails() {
         {/* PAINEL DE AVALIAÇÕES E TRAILER NO TOPO */}
         <View style={styles.topWidgetsLayer}>
           <MovieMetadataPanel title={title} />
-          <TrailerPreviewBox title={title} />
+          <TrailerPreviewBox
+            title={title}
+            year={seriesYear}
+            mediaType="series"
+            youtubeKey={meta.youtube_trailer || meta.trailer}
+            fallbackImage={activeHeroBg || poster}
+          />
         </View>
 
         <View style={[styles.heroRow, { paddingTop: Math.max(insets.top + 88, 106) }]}>
