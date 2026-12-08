@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { View, Text, StyleSheet, Pressable, FlatList } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@react-native-vector-icons/ionicons";
@@ -14,9 +14,31 @@ function formatTimeShort(seconds?: number): string {
   return `${Math.max(1, m)}m`;
 }
 
+function extractBaseSeriesTitle(rawTitle?: string): string {
+  if (!rawTitle) return "";
+  return rawTitle
+    .replace(/\b(t\d+\s*e\d+|s\d{1,2}\s*e\d{1,2}|temporada\s*\d+.*|epis[oó]dio\s*\d+.*)\b/gi, "")
+    .replace(/[-–—:|•·]+\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 export default function ContinueWatchingScreen() {
   const router = useRouter();
   const ud = useSession((s) => s.ud);
+  const catalog = useSession((s) => s.catalog);
+  const loadSeries = useSession((s) => s.loadSeries);
+  const loadVod = useSession((s) => s.loadVod);
+
+  useEffect(() => {
+    if (!catalog?.seriesLoaded && typeof loadSeries === "function") {
+      loadSeries(false).catch(() => {});
+    }
+    if (!catalog?.vodLoaded && typeof loadVod === "function") {
+      loadVod(false).catch(() => {});
+    }
+  }, [catalog?.seriesLoaded, catalog?.vodLoaded, loadSeries, loadVod]);
 
   const progressItems = useMemo(() => {
     const prog = ud?.progress || {};
@@ -24,6 +46,46 @@ export default function ContinueWatchingScreen() {
       .filter((entry: any) => entry && entry.item && entry.item.id)
       .sort((a: any, b: any) => (b?.updatedAt || 0) - (a?.updatedAt || 0));
   }, [ud]);
+
+  const resolveSeriesTargetId = (media: any): string => {
+    const directId =
+      media?.series_id ||
+      media?.seriesId ||
+      media?.raw?.series_id ||
+      media?.raw?.id;
+
+    const seriesList = Array.isArray(catalog?.series) ? catalog.series : [];
+
+    if (directId) {
+      const foundDirect = seriesList.find(
+        (s: any) => String(s?.series_id ?? s?.id ?? "") === String(directId)
+      );
+      if (foundDirect) {
+        return String(foundDirect.series_id ?? foundDirect.id);
+      }
+      return String(directId);
+    }
+
+    const foundById = seriesList.find(
+      (s: any) => String(s?.series_id ?? s?.id ?? "") === String(media?.id ?? "")
+    );
+    if (foundById) {
+      return String(foundById.series_id ?? foundById.id);
+    }
+
+    const baseTitle = extractBaseSeriesTitle(media?.title || media?.seriesName || media?.name);
+    if (baseTitle) {
+      const foundByTitle = seriesList.find((s: any) => {
+        const sName = String(s?.name || s?.title || "").trim().toLowerCase();
+        return sName === baseTitle || sName.includes(baseTitle) || baseTitle.includes(sName);
+      });
+      if (foundByTitle) {
+        return String(foundByTitle.series_id ?? foundByTitle.id);
+      }
+    }
+
+    return String(media?.id || "");
+  };
 
   return (
     <View style={styles.root}>
@@ -65,25 +127,37 @@ export default function ContinueWatchingScreen() {
                 ? Math.min(100, Math.max(4, Math.round((position / duration) * 100)))
                 : 20;
 
+            const isSeries =
+              media.kind === "series" ||
+              Boolean(media.series_id || media.seriesId || media.season || media.episode);
+
             return (
               <Pressable
                 focusable={true}
                 accessible={true}
                 hasTVPreferredFocus={index === 0}
                 onPress={() => {
-                  const targetId = String(media.id);
                   const resumeParam =
                     position > 0 ? { resumeSec: String(Math.floor(position)) } : {};
 
-                  if (media.kind === "vod" || media.kind === "movie") {
-                    router.push({
-                      pathname: "/movie/[id]",
-                      params: { id: targetId, ...resumeParam },
-                    });
-                  } else if (media.kind === "series") {
+                  if (isSeries) {
+                    const targetSeriesId = resolveSeriesTargetId(media);
                     router.push({
                       pathname: "/series/[id]",
-                      params: { id: targetId, ...resumeParam },
+                      params: {
+                        id: targetSeriesId,
+                        ...resumeParam,
+                        ...(media.season ? { season: String(media.season) } : {}),
+                        ...(media.episode ? { episode: String(media.episode) } : {}),
+                      },
+                    });
+                  } else {
+                    const targetMovieId = String(
+                      media.stream_id || media.movie_id || media.id || ""
+                    );
+                    router.push({
+                      pathname: "/movie/[id]",
+                      params: { id: targetMovieId, ...resumeParam },
                     });
                   }
                 }}
