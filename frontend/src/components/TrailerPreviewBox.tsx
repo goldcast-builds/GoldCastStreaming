@@ -15,7 +15,7 @@ import { colors, radius } from "../utils/theme";
 
 interface TrailerPreviewProps {
   title: string;
-  year?: string | number;
+  year?: string | number | null;
   mediaType?: "movie" | "series" | "tv";
   youtubeKey?: string | null;
   fallbackImage?: string | null;
@@ -80,12 +80,22 @@ function cleanMediaTitle(rawTitle: string): string {
     .trim();
 }
 
-// Hífen aplicado apenas na reprodução direta do vídeo
-function buildAdFreeWatchUrl(videoId: string): string {
-  return `https://www.yout-ube.com/watch?v=${encodeURIComponent(videoId)}`;
+function extractYouTubeId(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  return match?.[1] ?? null;
 }
 
-// Busca/navegação sem hífen para não quebrar o site do YouTube
+function buildTrailerPlayerUrl(videoId: string): string {
+  return `https://www.youtube.com/embed/${encodeURIComponent(
+    videoId
+  )}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+}
+
 function buildNormalSearchUrl(query: string): string {
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
 }
@@ -129,7 +139,7 @@ function extractSearchCandidates(htmlText: string): Array<{ videoId: string; vid
 function scoreCandidate(
   videoTitle: string,
   cleanTitle: string,
-  year?: string | number,
+  year?: string | number | null,
   mediaType?: "movie" | "series" | "tv"
 ): number {
   const normVideo = normalizeText(videoTitle);
@@ -196,8 +206,10 @@ export function TrailerPreviewBox({
   youtubeKey,
   fallbackImage,
 }: TrailerPreviewProps) {
+  const initialKey = extractYouTubeId(youtubeKey);
+
   const [candidates, setCandidates] = useState<CandidateVideo[]>(
-    youtubeKey ? [{ videoId: youtubeKey, title: `${title} Trailer`, score: 100 }] : []
+    initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -205,11 +217,12 @@ export function TrailerPreviewBox({
   const [playerVisible, setPlayerVisible] = useState(false);
 
   useEffect(() => {
+    const parsedKey = extractYouTubeId(youtubeKey);
     setCurrentIndex(0);
     setThumbFailed(false);
     setPlayerVisible(false);
     setCandidates(
-      youtubeKey ? [{ videoId: youtubeKey, title: `${title} Trailer`, score: 100 }] : []
+      parsedKey ? [{ videoId: parsedKey, title: `${title} Trailer`, score: 100 }] : []
     );
   }, [title, year, mediaType, youtubeKey]);
 
@@ -220,6 +233,7 @@ export function TrailerPreviewBox({
   useEffect(() => {
     if (!title) return;
     let isMounted = true;
+    const parsedKey = extractYouTubeId(youtubeKey);
 
     const fetchTrailer = async () => {
       setLoading(true);
@@ -236,9 +250,9 @@ export function TrailerPreviewBox({
         const strictMap = new Map<string, CandidateVideo>();
         const fallbackMap = new Map<string, CandidateVideo>();
 
-        if (youtubeKey) {
-          strictMap.set(youtubeKey, {
-            videoId: youtubeKey,
+        if (parsedKey) {
+          strictMap.set(parsedKey, {
+            videoId: parsedKey,
             title: `${title} Trailer Oficial`,
             score: 100,
           });
@@ -311,7 +325,7 @@ export function TrailerPreviewBox({
 
   const cleanQuery = `${cleanMediaTitle(title) || title.trim()} trailer oficial`;
   const targetUrl = activeVideoId
-    ? buildAdFreeWatchUrl(activeVideoId)
+    ? buildTrailerPlayerUrl(activeVideoId)
     : buildNormalSearchUrl(cleanQuery);
 
   const handleOpenTrailer = useCallback(() => {
@@ -341,7 +355,7 @@ export function TrailerPreviewBox({
         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         style={styles.container}
       >
-        {loading ? (
+        {loading && !previewImageUri ? (
           <View pointerEvents="none" style={styles.loadingBox}>
             <ActivityIndicator size="small" color={colors.gold} />
             <Text style={styles.loadingHint}>A preparar trailer...</Text>
@@ -377,7 +391,7 @@ export function TrailerPreviewBox({
 
             <View pointerEvents="none" style={styles.adFreePill}>
               <Text style={styles.adFreePillText}>
-                {activeVideoId ? "SEM ANÚNCIOS • REPRODUZIR" : "ABRIR NO YOUTUBE • SEM ANÚNCIOS"}
+                {activeVideoId ? "REPRODUZIR TRAILER" : "BUSCAR NO YOUTUBE"}
               </Text>
             </View>
           </>
@@ -433,6 +447,7 @@ export function TrailerPreviewBox({
                 allowsInlineMediaPlayback={true}
                 mediaPlaybackRequiresUserAction={false}
                 scalesPageToFit={true}
+                userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
               />
             )}
           </View>
