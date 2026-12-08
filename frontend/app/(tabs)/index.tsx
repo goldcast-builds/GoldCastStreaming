@@ -37,12 +37,27 @@ interface GuiaMatch {
   channels: string;
 }
 
+interface EpgScheduleEntry {
+  title: string;
+  startLabel: string;
+  endLabel: string;
+  isCurrent?: boolean;
+}
+
 interface EpgProgramInfo {
   title: string;
   startLabel: string;
   endLabel: string;
   progress: number;
   nextTitle?: string;
+  programs: EpgScheduleEntry[];
+}
+
+interface SelectedEpgChannel {
+  ch: any;
+  chId: string;
+  chName: string;
+  chLogo: string;
 }
 
 const FUTEBOL_CACHE_KEY = "@goldcast_home_futebol_v2";
@@ -269,6 +284,7 @@ export default function HomeTab() {
   const [selectedEpgCat, setSelectedEpgCat] = useState<string>("all");
   const [epgChannels, setEpgChannels] = useState<any[]>([]);
   const [epgByChannel, setEpgByChannel] = useState<Record<string, EpgProgramInfo>>({});
+  const [selectedEpgChannel, setSelectedEpgChannel] = useState<SelectedEpgChannel | null>(null);
 
   const scrollAnimMovies = useRef(new Animated.Value(0)).current;
   const scrollAnimSeries = useRef(new Animated.Value(0)).current;
@@ -366,7 +382,7 @@ export default function HomeTab() {
           try {
             let entries: any[] = [];
             if (typeof (xtream as any)?.getShortEpg === "function") {
-              const res = await (xtream as any).getShortEpg(session, chId, 4);
+              const res = await (xtream as any).getShortEpg(session, chId, 12);
               entries = Array.isArray(res?.epg_listings)
                 ? res.epg_listings
                 : Array.isArray(res)
@@ -405,12 +421,20 @@ export default function HomeTab() {
             const nextProgTitle =
               decodeBase64Safe(nextEntry?.title) || nextEntry?.title || undefined;
 
+            const programs: EpgScheduleEntry[] = entries.map((e: any, i: number) => ({
+              title: decodeBase64Safe(e?.title) || e?.title || "Programa",
+              startLabel: formatEpgTime(e?.start_timestamp || e?.start),
+              endLabel: formatEpgTime(e?.stop_timestamp || e?.end),
+              isCurrent: currentIdx >= 0 ? i === currentIdx : i === 0,
+            }));
+
             newMap[chId] = {
               title: progTitle,
               startLabel: formatEpgTime(currentEntry?.start_timestamp || currentEntry?.start),
               endLabel: formatEpgTime(currentEntry?.stop_timestamp || currentEntry?.end),
               progress,
               nextTitle: nextProgTitle,
+              programs,
             };
           } catch {}
         })
@@ -546,7 +570,10 @@ export default function HomeTab() {
           <Pressable
             focusable={true}
             accessible={true}
-            onPress={() => setShowEpgModal(true)}
+            onPress={() => {
+              setSelectedEpgChannel(null);
+              setShowEpgModal(true);
+            }}
             style={({ focused }) => [styles.epgHeaderBtn, focused && styles.focusHighVis]}
           >
             <Ionicons name="list" size={16} color="#E9C46A" />
@@ -1185,20 +1212,44 @@ export default function HomeTab() {
         visible={showEpgModal}
         animationType="fade"
         transparent={true}
-        onRequestClose={() => setShowEpgModal(false)}
+        onRequestClose={() => {
+          if (selectedEpgChannel) {
+            setSelectedEpgChannel(null);
+          } else {
+            setShowEpgModal(false);
+          }
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <View style={styles.modalIconBox}>
-                  <Ionicons name="tv" size={18} color="#E9C46A" />
-                </View>
-                <Text style={styles.modalTitle}>📺 GUIA DE PROGRAMAÇÃO (EPG AO VIVO)</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                {selectedEpgChannel ? (
+                  <Pressable
+                    focusable={true}
+                    accessible={true}
+                    onPress={() => setSelectedEpgChannel(null)}
+                    style={({ focused }) => [styles.tabBtn, focused && styles.cardFocusedHighVis]}
+                  >
+                    <Text style={styles.tabBtnText}>← Canais</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.modalIconBox}>
+                    <Ionicons name="tv" size={18} color="#E9C46A" />
+                  </View>
+                )}
+                <Text style={[styles.modalTitle, { flex: 1 }]} numberOfLines={1}>
+                  {selectedEpgChannel
+                    ? `GRADE DO CANAL — ${selectedEpgChannel.chName}`
+                    : "📺 GUIA DE PROGRAMAÇÃO (EPG AO VIVO)"}
+                </Text>
               </View>
 
               <Pressable
-                onPress={() => setShowEpgModal(false)}
+                onPress={() => {
+                  setSelectedEpgChannel(null);
+                  setShowEpgModal(false);
+                }}
                 style={({ focused }) => [styles.closeBtn, focused && styles.focusHighVis]}
                 focusable={true}
                 accessible={true}
@@ -1207,129 +1258,212 @@ export default function HomeTab() {
               </Pressable>
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ maxHeight: 42, marginBottom: 8 }}
-              contentContainerStyle={{ gap: 8 }}
-            >
-              <Pressable
-                focusable={true}
-                accessible={true}
-                onPress={() => setSelectedEpgCat("all")}
-                style={({ focused }) => [
-                  styles.tabBtn,
-                  selectedEpgCat === "all" && styles.tabBtnActive,
-                  focused && styles.cardFocusedHighVis,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabBtnText,
-                    selectedEpgCat === "all" && styles.tabBtnTextActive,
-                  ]}
-                >
-                  Todos
-                </Text>
-              </Pressable>
-              {epgCategories.map((cat: any, idx: number) => {
-                const catId = String(cat?.category_id || cat?.id || idx);
-                const active = selectedEpgCat === catId;
-                return (
-                  <Pressable
-                    key={`epg-cat-${catId}-${idx}`}
-                    focusable={true}
-                    accessible={true}
-                    onPress={() => setSelectedEpgCat(catId)}
-                    style={({ focused }) => [
-                      styles.tabBtn,
-                      active && styles.tabBtnActive,
-                      focused && styles.cardFocusedHighVis,
-                    ]}
-                  >
-                    <Text style={[styles.tabBtnText, active && styles.tabBtnTextActive]}>
-                      {cat?.category_name || cat?.name || "Categoria"}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContainer}>
-              {filteredEpgChannels.map((ch: any, idx: number) => {
-                const chId = String(ch?.stream_id || ch?.id || idx);
-                const chName = ch?.name || ch?.title || "Canal";
-                const chLogo = ch?.stream_icon || "";
-                const epg = epgByChannel[chId];
-
-                return (
-                  <Pressable
-                    key={`epg-ch-${chId}-${idx}`}
-                    focusable={true}
-                    accessible={true}
-                    onPress={() => {
-                      setShowEpgModal(false);
-                      router.push({
-                        pathname: "/(tabs)/live",
-                        params: { search: chName },
-                      });
+            {selectedEpgChannel ? (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContainer}>
+                <View style={styles.guiaCard}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      flexWrap: "wrap",
                     }}
-                    style={({ focused }) => [
-                      styles.epgChannelCard,
-                      focused && styles.cardFocusedHighVis,
-                    ]}
                   >
-                    <View style={styles.epgChannelLeft}>
-                      {chLogo ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                      {selectedEpgChannel.chLogo ? (
                         <Image
-                          source={{ uri: chLogo }}
+                          source={{ uri: selectedEpgChannel.chLogo }}
                           style={styles.epgChannelLogo}
                           contentFit="contain"
                           cachePolicy="memory-disk"
                         />
-                      ) : (
-                        <View style={styles.epgLogoPlaceholder}>
-                          <Ionicons name="tv-outline" size={18} color="#E9C46A" />
-                        </View>
-                      )}
-                      <Text style={styles.epgChannelName} numberOfLines={1}>
-                        {chName}
+                      ) : null}
+                      <Text style={[styles.epgChannelName, { fontSize: 14 }]} numberOfLines={2}>
+                        {selectedEpgChannel.chName}
                       </Text>
                     </View>
 
-                    <View style={styles.epgProgramCenter}>
-                      <View style={styles.epgProgramHeader}>
-                        <Text style={styles.epgProgramTitle} numberOfLines={1}>
-                          {epg?.title || "Programação em direto"}
-                        </Text>
-                        {epg?.startLabel ? (
-                          <Text style={styles.epgTimeRange}>
-                            {epg.startLabel} {epg.endLabel ? `— ${epg.endLabel}` : ""}
+                    <Pressable
+                      focusable={true}
+                      accessible={true}
+                      hasTVPreferredFocus={true}
+                      onPress={() => {
+                        const targetName = selectedEpgChannel.chName;
+                        setSelectedEpgChannel(null);
+                        setShowEpgModal(false);
+                        router.push({
+                          pathname: "/(tabs)/live",
+                          params: { search: targetName },
+                        });
+                      }}
+                      style={({ focused }) => [
+                        styles.actionPillGoldBtn,
+                        focused && styles.cardFocusedHighVis,
+                      ]}
+                    >
+                      <Ionicons name="tv" size={14} color="#000" />
+                      <Text style={styles.actionPillGoldText}>Assistir Canal</Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {(epgByChannel[selectedEpgChannel.chId]?.programs || []).length > 0 ? (
+                  epgByChannel[selectedEpgChannel.chId].programs.map((prog, pIdx) => (
+                    <View
+                      key={`prog-${pIdx}`}
+                      style={[
+                        styles.guiaCard,
+                        prog.isCurrent && { borderColor: "#E9C46A", borderWidth: 1.5 },
+                      ]}
+                    >
+                      <View style={styles.guiaCardTopRow}>
+                        <View style={[styles.statusBadge, prog.isCurrent && styles.statusLive]}>
+                          <Text style={[styles.statusText, prog.isCurrent && { color: "#FFF" }]}>
+                            {prog.isCurrent ? "NO AR" : "PROGRAMADO"}
                           </Text>
-                        ) : null}
-                      </View>
-
-                      <View style={styles.epgProgressTrack}>
-                        <View
-                          style={[
-                            styles.epgProgressFill,
-                            { width: `${Math.round((epg?.progress || 0.4) * 100)}%` },
-                          ]}
-                        />
-                      </View>
-
-                      {epg?.nextTitle ? (
-                        <Text style={styles.epgNextProgram} numberOfLines={1}>
-                          A seguir: {epg.nextTitle}
+                        </View>
+                        <Text style={styles.guiaTimeText}>
+                          {prog.startLabel || "--:--"} {prog.endLabel ? `— ${prog.endLabel}` : ""}
                         </Text>
-                      ) : null}
+                      </View>
+                      <Text style={[styles.epgProgramTitle, { fontSize: 13.5 }]} numberOfLines={2}>
+                        {prog.title}
+                      </Text>
                     </View>
-
-                    <Ionicons name="chevron-forward" size={16} color="#E9C46A" />
+                  ))
+                ) : (
+                  <View style={styles.guiaCard}>
+                    <Text style={styles.epgProgramTitle}>
+                      {epgByChannel[selectedEpgChannel.chId]?.title || "Programação em direto"}
+                    </Text>
+                    <Text style={styles.epgNextProgram}>
+                      A grade detalhada de horários não foi informada pela fonte deste canal no momento.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            ) : (
+              <>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ maxHeight: 42, marginBottom: 8 }}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  <Pressable
+                    focusable={true}
+                    accessible={true}
+                    onPress={() => setSelectedEpgCat("all")}
+                    style={({ focused }) => [
+                      styles.tabBtn,
+                      selectedEpgCat === "all" && styles.tabBtnActive,
+                      focused && styles.cardFocusedHighVis,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabBtnText,
+                        selectedEpgCat === "all" && styles.tabBtnTextActive,
+                      ]}
+                    >
+                      Todos
+                    </Text>
                   </Pressable>
-                );
-              })}
-            </ScrollView>
+                  {epgCategories.map((cat: any, idx: number) => {
+                    const catId = String(cat?.category_id || cat?.id || idx);
+                    const active = selectedEpgCat === catId;
+                    return (
+                      <Pressable
+                        key={`epg-cat-${catId}-${idx}`}
+                        focusable={true}
+                        accessible={true}
+                        onPress={() => setSelectedEpgCat(catId)}
+                        style={({ focused }) => [
+                          styles.tabBtn,
+                          active && styles.tabBtnActive,
+                          focused && styles.cardFocusedHighVis,
+                        ]}
+                      >
+                        <Text style={[styles.tabBtnText, active && styles.tabBtnTextActive]}>
+                          {cat?.category_name || cat?.name || "Categoria"}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContainer}>
+                  {filteredEpgChannels.map((ch: any, idx: number) => {
+                    const chId = String(ch?.stream_id || ch?.id || idx);
+                    const chName = ch?.name || ch?.title || "Canal";
+                    const chLogo = ch?.stream_icon || "";
+                    const epg = epgByChannel[chId];
+
+                    return (
+                      <Pressable
+                        key={`epg-ch-${chId}-${idx}`}
+                        focusable={true}
+                        accessible={true}
+                        onPress={() => setSelectedEpgChannel({ ch, chId, chName, chLogo })}
+                        style={({ focused }) => [
+                          styles.epgChannelCard,
+                          focused && styles.cardFocusedHighVis,
+                        ]}
+                      >
+                        <View style={[styles.epgChannelLeft, { width: undefined, flex: 0.95 }]}>
+                          {chLogo ? (
+                            <Image
+                              source={{ uri: chLogo }}
+                              style={styles.epgChannelLogo}
+                              contentFit="contain"
+                              cachePolicy="memory-disk"
+                            />
+                          ) : (
+                            <View style={styles.epgLogoPlaceholder}>
+                              <Ionicons name="tv-outline" size={18} color="#E9C46A" />
+                            </View>
+                          )}
+                          <Text style={styles.epgChannelName} numberOfLines={2}>
+                            {chName}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.epgProgramCenter, { flex: 1.15 }]}>
+                          <View style={styles.epgProgramHeader}>
+                            <Text style={styles.epgProgramTitle} numberOfLines={2}>
+                              {epg?.title || "Programação em direto"}
+                            </Text>
+                            {epg?.startLabel ? (
+                              <Text style={styles.epgTimeRange}>
+                                {epg.startLabel} {epg.endLabel ? `— ${epg.endLabel}` : ""}
+                              </Text>
+                            ) : null}
+                          </View>
+
+                          <View style={styles.epgProgressTrack}>
+                            <View
+                              style={[
+                                styles.epgProgressFill,
+                                { width: `${Math.round((epg?.progress || 0.4) * 100)}%` },
+                              ]}
+                            />
+                          </View>
+
+                          {epg?.nextTitle ? (
+                            <Text style={styles.epgNextProgram} numberOfLines={1}>
+                              A seguir: {epg.nextTitle}
+                            </Text>
+                          ) : null}
+                        </View>
+
+                        <Ionicons name="chevron-forward" size={16} color="#E9C46A" />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
           </View>
         </View>
       </Modal>
@@ -1434,7 +1568,6 @@ const styles = StyleSheet.create({
   cardTripleInner: { alignItems: "center", gap: 6 },
   cardTitleTriple: { color: "#FFF", fontSize: 14, fontWeight: "900", letterSpacing: 1 },
 
-  // ESTILOS DE FOCO DE ALTO CONTRASTE (D-PAD TV BOX)
   cardFocusedHighVis: {
     borderColor: "#FFD700",
     borderWidth: 3.5,
