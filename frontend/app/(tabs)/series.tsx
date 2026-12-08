@@ -14,6 +14,7 @@ import { useRouter } from "expo-router";
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import { useSession } from "../../src/store/session";
+import { FavoritesStore } from "../../src/store/favorites";
 
 export default function SeriesScreen() {
   const router = useRouter();
@@ -26,6 +27,15 @@ export default function SeriesScreen() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
+  const [favList, setFavList] = useState(() => FavoritesStore.getByType("series"));
+
+  useEffect(() => {
+    FavoritesStore.init().then(() => setFavList(FavoritesStore.getByType("series")));
+    const unsubscribe = FavoritesStore.subscribe(() => {
+      setFavList(FavoritesStore.getByType("series"));
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (!catalog.seriesLoaded || (catalog.series || []).length === 0) {
@@ -39,17 +49,37 @@ export default function SeriesScreen() {
   const filteredSeries = useMemo(() => {
     let result = series;
 
-    if (selectedCategory !== "all") {
-      result = result.filter((s) => String(s?.category_id) === String(selectedCategory));
+    if (selectedCategory === "favorites") {
+      const favIds = new Set(favList.map((f) => String(f.id)));
+      result = result.filter((s: any) => favIds.has(String(s?.series_id || s?.id || "")));
+    } else if (selectedCategory !== "all") {
+      result = result.filter((s: any) => String(s?.category_id) === String(selectedCategory));
     }
 
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
-      result = result.filter((s) => s?.name && s.name.toLowerCase().includes(query));
+      result = result.filter((s: any) => s?.name && s.name.toLowerCase().includes(query));
     }
 
     return result;
-  }, [series, selectedCategory, searchQuery]);
+  }, [series, selectedCategory, searchQuery, favList]);
+
+  const handleToggleFav = (
+    seriesId: string | number,
+    seriesName: string,
+    posterUri: string,
+    rawItem: any
+  ) => {
+    const id = String(seriesId || "");
+    if (!id) return;
+    FavoritesStore.toggleFavorite({
+      id,
+      type: "series",
+      title: seriesName || "Série sem nome",
+      logo: posterUri,
+      raw: rawItem,
+    });
+  };
 
   return (
     <View style={styles.root}>
@@ -82,6 +112,17 @@ export default function SeriesScreen() {
           autoCorrect={false}
           autoCapitalize="none"
         />
+        {searchQuery.length > 0 && (
+          <Pressable
+            focusable={true}
+            accessible={true}
+            onPress={() => setSearchQuery("")}
+            hitSlop={8}
+            style={({ focused }) => [focused && styles.cardFocusedHighVis]}
+          >
+            <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.contentBody}>
@@ -94,7 +135,7 @@ export default function SeriesScreen() {
           <View style={styles.gridWrapper}>
             <FlatList
               data={filteredSeries}
-              keyExtractor={(item, idx) => `ser-${item?.series_id || idx}-${idx}`}
+              keyExtractor={(item: any, idx) => `ser-${item?.series_id || item?.id || idx}-${idx}`}
               numColumns={5}
               contentContainerStyle={styles.gridContainer}
               columnWrapperStyle={styles.columnWrapper}
@@ -103,21 +144,45 @@ export default function SeriesScreen() {
               maxToRenderPerBatch={15}
               windowSize={7}
               removeClippedSubviews={false}
-              renderItem={({ item }) => {
-                const posterUri = item?.cover || (item as any)?.stream_icon || "";
+              ListEmptyComponent={
+                <View style={styles.loadingContainer}>
+                  <Ionicons
+                    name={selectedCategory === "favorites" ? "star-outline" : "tv-outline"}
+                    size={40}
+                    color="#FFD700"
+                  />
+                  <Text style={styles.loadingText}>
+                    {selectedCategory === "favorites"
+                      ? "Nenhuma série favorita ainda. Pressione e segure uma série para adicionar."
+                      : "Nenhuma série encontrada."}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }: { item: any }) => {
+                const seriesId = String(item?.series_id || item?.id || "");
+                const seriesName = item?.name || item?.title || "Série sem nome";
+                const posterUri = item?.cover || item?.stream_icon || "";
+                const isFav = FavoritesStore.isFavorite(seriesId, "series");
+
                 return (
                   <Pressable
                     focusable={true}
                     accessible={true}
                     onPress={() =>
-                      router.push({ pathname: "/series/[id]", params: { id: String(item.series_id) } })
+                      router.push({ pathname: "/series/[id]", params: { id: seriesId } })
                     }
+                    onLongPress={() => handleToggleFav(seriesId, seriesName, posterUri, item)}
                     style={({ focused }) => [
                       styles.mediaCard,
                       isWideTv && { height: 215 },
                       focused && styles.cardFocusedHighVis,
                     ]}
                   >
+                    {isFav && (
+                      <View style={styles.favBadge}>
+                        <Ionicons name="star" size={12} color="#FFD700" />
+                      </View>
+                    )}
                     {posterUri ? (
                       <Image
                         source={{ uri: posterUri }}
@@ -134,7 +199,7 @@ export default function SeriesScreen() {
                       style={[styles.mediaTitle, isWideTv && { fontSize: 11.5 }]}
                       numberOfLines={1}
                     >
-                      {item.name}
+                      {seriesName}
                     </Text>
                   </Pressable>
                 );
@@ -164,6 +229,27 @@ export default function SeriesScreen() {
                 ]}
               >
                 Todas
+              </Text>
+            </Pressable>
+
+            <Pressable
+              focusable={true}
+              accessible={true}
+              onPress={() => setSelectedCategory("favorites")}
+              style={({ focused }) => [
+                styles.catItem,
+                selectedCategory === "favorites" && styles.catItemActive,
+                focused && styles.catFocusedHighVis,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.catText,
+                  isWideTv && { fontSize: 13 },
+                  selectedCategory === "favorites" && styles.catTextActive,
+                ]}
+              >
+                ⭐ Favoritos ({favList.length})
               </Text>
             </Pressable>
 
@@ -231,7 +317,13 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, color: "#FFF", fontSize: 13, fontWeight: "700" },
   contentBody: { flex: 1, flexDirection: "row", gap: 16 },
   loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12 },
-  loadingText: { color: "#FFD700", fontSize: 13, fontWeight: "700" },
+  loadingText: {
+    color: "#FFD700",
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "center",
+    paddingHorizontal: 20,
+  },
   gridWrapper: { flex: 1 },
   gridContainer: { paddingBottom: 20, paddingTop: 4 },
   columnWrapper: { justifyContent: "space-between", marginBottom: 14 },
@@ -244,6 +336,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: "transparent",
     justifyContent: "space-between",
+    position: "relative",
   },
   cardFocusedHighVis: {
     borderColor: "#FFD700",
@@ -260,6 +353,15 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 215, 0, 0.24)",
     elevation: 12,
     zIndex: 99,
+  },
+  favBadge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    borderRadius: 10,
+    padding: 4,
+    zIndex: 10,
   },
   poster: { width: "100%", height: 152 },
   noPoster: {
