@@ -380,22 +380,18 @@ export default function HomeTab() {
           if (!chId) return;
 
           try {
-            let entries: any[] = [];
-            if (typeof (xtream as any)?.getShortEpg === "function") {
-              const res = await (xtream as any).getShortEpg(session, chId, 12);
-              entries = Array.isArray(res?.epg_listings)
-                ? res.epg_listings
-                : Array.isArray(res)
-                ? res
+            const res =
+              typeof (xtream as any)?.shortEpg === "function"
+                ? await (xtream as any).shortEpg(session, chId, 12)
+                : typeof (xtream as any)?.getShortEpg === "function"
+                ? await (xtream as any).getShortEpg(session, chId, 12)
                 : [];
-            } else if (typeof (xtream as any)?.getEpg === "function") {
-              const res = await (xtream as any).getEpg(session, chId);
-              entries = Array.isArray(res?.epg_listings)
-                ? res.epg_listings
-                : Array.isArray(res)
-                ? res
-                : [];
-            }
+
+            const entries: any[] = Array.isArray(res?.epg_listings)
+              ? res.epg_listings
+              : Array.isArray(res)
+              ? res
+              : [];
 
             if (!entries.length) return;
 
@@ -417,7 +413,7 @@ export default function HomeTab() {
                 : 0.35;
 
             const progTitle =
-              decodeBase64Safe(currentEntry?.title) || currentEntry?.title || "Programação no Ar";
+              decodeBase64Safe(currentEntry?.title) || currentEntry?.title || "Programação em direto";
             const nextProgTitle =
               decodeBase64Safe(nextEntry?.title) || nextEntry?.title || undefined;
 
