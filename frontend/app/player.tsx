@@ -21,16 +21,81 @@ import { colors, radius, spacing } from "../src/utils/theme";
 import { reportError } from "../src/utils/logger";
 import { useSession, PlayItem } from "../src/store/session";
 
-function buildLiveUrl(sessionObj: any, channelId: string | number): string {
-  const server = sessionObj?.server || sessionObj?.url || "";
-  const username = sessionObj?.user || sessionObj?.username || sessionObj?.userInfo?.username || "";
-  const password = sessionObj?.pass || sessionObj?.password || sessionObj?.userInfo?.password || "";
-  if (!server || !username || !password || !channelId) return "";
-  const cleanServer = String(server).replace(/\/+$/, "");
-  let url = `${cleanServer}/live/${username}/${password}/${channelId}.ts`;
+const STREAM_SEGMENTS = ["/live/", "/movie/", "/series/", "/timeshift/"];
+
+function getSessionCreds(sessionObj: any) {
+  const server = String(sessionObj?.server || sessionObj?.url || "").trim().replace(/\/+$/, "");
+  const username = String(
+    sessionObj?.user || sessionObj?.username || sessionObj?.userInfo?.username || ""
+  ).trim();
+  const password = String(
+    sessionObj?.pass || sessionObj?.password || sessionObj?.userInfo?.password || ""
+  ).trim();
+  return { server, username, password };
+}
+
+function normalizeUrlForSession(rawUrl: string, sessionObj: any): string {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return "";
+
+  const { server, username, password } = getSessionCreds(sessionObj);
+  let finalUrl = trimmed;
+
+  if (server && username && password) {
+    try {
+      const parsed = new URL(trimmed);
+      const matchedPrefix = STREAM_SEGMENTS.find((p) => parsed.pathname.includes(p));
+      if (matchedPrefix) {
+        const tail = parsed.pathname.substring(parsed.pathname.indexOf(matchedPrefix));
+        const parts = tail.split("/").filter(Boolean);
+        if (parts.length >= 4) {
+          const folder = parts[0];
+          const filePart = parts.slice(3).join("/");
+          finalUrl = `${server}/${folder}/${encodeURIComponent(username)}/${encodeURIComponent(
+            password
+          )}/${filePart}${parsed.search}`;
+        }
+      }
+    } catch {
+      // Mantém a URL original se não for possível parsear
+    }
+  }
+
+  if (finalUrl.toLowerCase().startsWith("https://")) {
+    finalUrl = "http://" + finalUrl.substring(8);
+  }
+
+  return finalUrl;
+}
+
+function buildStreamUrl(
+  sessionObj: any,
+  streamId: string | number,
+  streamType: string
+): string {
+  const { server, username, password } = getSessionCreds(sessionObj);
+  if (!server || !username || !password || !streamId) return "";
+
+  let typeFolder = "live";
+  let extension = "ts";
+  const normalizedType = String(streamType || "live").toLowerCase();
+
+  if (normalizedType.includes("movie") || normalizedType.includes("vod")) {
+    typeFolder = "movie";
+    extension = "mp4";
+  } else if (normalizedType.includes("series")) {
+    typeFolder = "series";
+    extension = "mp4";
+  }
+
+  let url = `${server}/${typeFolder}/${encodeURIComponent(username)}/${encodeURIComponent(
+    password
+  )}/${encodeURIComponent(String(streamId))}.${extension}`;
+
   if (url.toLowerCase().startsWith("https://")) {
     url = "http://" + url.substring(8);
   }
+
   return url;
 }
 
@@ -52,8 +117,9 @@ export default function PlayerScreen() {
   const [channelPickerVisible, setChannelPickerVisible] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const hasAutoLaunched = useRef(false);
-  const lastAutoUrlRef = useRef<string>("");
+  const [urlIndex, setUrlIndex] = useState(0);
+
+  const lastLaunchKeyRef = useRef<string>("");
 
   const liveChannelsList = useMemo(() => {
     const rawList = catalog?.live || catalog?.channels || [];
@@ -102,8 +168,8 @@ export default function PlayerScreen() {
 
   const progressKey = useMemo(() => {
     if (activePlayItem?.progressKey) return activePlayItem.progressKey;
-    if (streamId) {
-      return !isLive ? `${streamType}_${streamId}` : "";
+    if (streamId && !isLive) {
+      return `${streamType}_${streamId}`;
     }
     return "";
   }, [activePlayItem, streamId, streamType, isLive]);
@@ -132,68 +198,43 @@ export default function PlayerScreen() {
     return pos > 100000 ? pos : Math.round(pos * 1000);
   }, [savedProgress, isLive, rawParams]);
 
-  const streamUrl = useMemo(() => {
-    let rawUrl = "";
+  const candidateUrls = useMemo(() => {
+    const list: string[] = [];
 
-    if (activePlayItem?.urls && activePlayItem.urls.length > 0) {
-      const firstUrl = activePlayItem.urls[0];
-      if (
-        firstUrl &&
-        typeof firstUrl === "string" &&
-        (firstUrl.startsWith("http://") || firstUrl.startsWith("https://"))
-      ) {
-        rawUrl = firstUrl;
+    if (Array.isArray(activePlayItem?.urls)) {
+      for (const u of activePlayItem.urls) {
+        const norm = normalizeUrlForSession(u, session);
+        if (norm && !list.includes(norm)) list.push(norm);
       }
     }
 
-    if (!rawUrl) {
-      const directUrl =
-        rawParams.url ||
-        rawParams.streamUrl ||
-        rawParams.stream_url ||
-        rawParams.uri ||
-        rawParams.videoUrl ||
-        rawParams.link;
+    const directUrl =
+      rawParams.url ||
+      rawParams.streamUrl ||
+      rawParams.stream_url ||
+      rawParams.uri ||
+      rawParams.videoUrl ||
+      rawParams.link;
 
-      if (
-        directUrl &&
-        typeof directUrl === "string" &&
-        (directUrl.startsWith("http://") || directUrl.startsWith("https://"))
-      ) {
-        rawUrl = directUrl;
-      }
+    if (directUrl) {
+      const normDirect = normalizeUrlForSession(String(directUrl), session);
+      if (normDirect && !list.includes(normDirect)) list.push(normDirect);
     }
 
-    if (!rawUrl) {
-      const server = session?.server || session?.url || "";
-      const username = session?.user || session?.username || session?.userInfo?.username || "";
-      const password = session?.pass || session?.password || session?.userInfo?.password || "";
-
-      if (streamId && server && username && password) {
-        const cleanServer = String(server).replace(/\/+$/, "");
-        let typeFolder = "live";
-        let extension = "ts";
-
-        if (streamType.includes("movie") || streamType.includes("vod")) {
-          typeFolder = "movie";
-          extension = "mp4";
-        } else if (streamType.includes("series")) {
-          typeFolder = "series";
-          extension = "mp4";
-        }
-
-        rawUrl = `${cleanServer}/${typeFolder}/${username}/${password}/${streamId}.${extension}`;
-      }
+    const builtUrl = buildStreamUrl(session, streamId, streamType);
+    if (builtUrl && !list.includes(builtUrl)) {
+      list.push(builtUrl);
     }
 
-    if (!rawUrl) return "";
+    return list;
+  }, [activePlayItem, rawParams, session, streamId, streamType]);
 
-    if (rawUrl.toLowerCase().startsWith("https://")) {
-      rawUrl = "http://" + rawUrl.substring(8);
-    }
+  useEffect(() => {
+    setUrlIndex(0);
+    setErrorMsg(null);
+  }, [streamId, title, candidateUrls]);
 
-    return rawUrl;
-  }, [rawParams, activePlayItem, session, streamId, streamType]);
+  const streamUrl = candidateUrls[urlIndex] || "";
 
   const currentLiveIndex = useMemo(() => {
     if (!isLive || liveChannelsList.length === 0 || !streamId) return -1;
@@ -208,7 +249,7 @@ export default function PlayerScreen() {
       const chId = String(channelItem?.stream_id || channelItem?.id || "");
       const chName = channelItem?.name || channelItem?.title || "Canal ao Vivo";
       const chLogo = channelItem?.stream_icon || "";
-      const url = buildLiveUrl(session, chId);
+      const url = buildStreamUrl(session, chId, "live");
 
       if (!url) {
         setErrorMsg("Não foi possível gerar a URL deste canal.");
@@ -227,8 +268,8 @@ export default function PlayerScreen() {
 
       setChannelPickerVisible(false);
       setErrorMsg(null);
-      hasAutoLaunched.current = false;
-      lastAutoUrlRef.current = "";
+      setUrlIndex(0);
+      lastLaunchKeyRef.current = "";
 
       if (typeof setQueue === "function") {
         setQueue([nextPlayItem], 0);
@@ -334,31 +375,51 @@ export default function PlayerScreen() {
           progressKey,
           streamType
         );
-        setLaunching(false);
         return;
       }
 
       throw new Error("Módulo nativo Just Player não encontrado no pacote atual.");
     } catch (err: any) {
+      if (urlIndex + 1 < candidateUrls.length) {
+        setUrlIndex((prev) => prev + 1);
+        return;
+      }
       const msg = err?.message || "Falha ao abrir o reprodutor.";
       setErrorMsg(msg);
       reportError("just_player_launch_error", err, `URL: ${streamUrl} | Title: ${title}`);
     } finally {
       setLaunching(false);
     }
-  }, [streamUrl, title, startPositionMs, progressKey, streamType, activePlayItem, streamId, addRecent]);
+  }, [
+    streamUrl,
+    streamId,
+    title,
+    startPositionMs,
+    progressKey,
+    streamType,
+    activePlayItem,
+    addRecent,
+    urlIndex,
+    candidateUrls.length,
+  ]);
 
   useEffect(() => {
     if (!streamUrl) return;
-    if (!hasAutoLaunched.current || lastAutoUrlRef.current !== streamUrl) {
-      hasAutoLaunched.current = true;
-      lastAutoUrlRef.current = streamUrl;
-      const timer = setTimeout(() => {
-        abrirNoJustPlayer();
-      }, 300);
-      return () => clearTimeout(timer);
-    }
-  }, [streamUrl, abrirNoJustPlayer]);
+    const launchKey = `${streamId || title}::${streamUrl}`;
+    if (lastLaunchKeyRef.current === launchKey) return;
+    lastLaunchKeyRef.current = launchKey;
+
+    const timer = setTimeout(() => {
+      abrirNoJustPlayer();
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [streamUrl, streamId, title, abrirNoJustPlayer]);
+
+  const handleRetryManual = useCallback(() => {
+    lastLaunchKeyRef.current = "";
+    abrirNoJustPlayer();
+  }, [abrirNoJustPlayer]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -457,7 +518,7 @@ export default function PlayerScreen() {
               focused && styles.cardFocused,
               launching && { opacity: 0.7 },
             ]}
-            onPress={abrirNoJustPlayer}
+            onPress={handleRetryManual}
           >
             {launching ? (
               <ActivityIndicator color="#000" size="small" />
