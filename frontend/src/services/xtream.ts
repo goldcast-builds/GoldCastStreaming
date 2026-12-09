@@ -4,8 +4,8 @@
 import { Platform } from "react-native";
 
 export const DEFAULT_SERVERS = {
-  primary: "http://dpvizzion.shop:8080",
-  backup: "http://kvlivegame12.store:80",
+  primary: "http://natfluxo.store:80",
+  backup: "http://newbrtop.online:8080",
 };
 
 const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL;
