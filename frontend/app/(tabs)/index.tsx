@@ -23,6 +23,7 @@ import { xtream } from "../../src/services/xtream";
 
 type MatchStatus = "AO VIVO" | "EM BREVE" | "ENCERRADO";
 type FilterTab = "todos" | "ao_vivo" | "proximos";
+type SyncItemStatus = "pending" | "loading" | "done" | "error";
 
 interface GuiaMatch {
   id: string;
@@ -58,6 +59,13 @@ interface SelectedEpgChannel {
   chId: string;
   chName: string;
   chLogo: string;
+}
+
+interface StartupSyncState {
+  epg: SyncItemStatus;
+  movies: SyncItemStatus;
+  series: SyncItemStatus;
+  channels: SyncItemStatus;
 }
 
 const FUTEBOL_CACHE_KEY = "@goldcast_home_futebol_v2";
@@ -131,6 +139,13 @@ function decodeBase64Safe(val: any): string {
     } catch {}
   }
   return val;
+}
+
+function syncStatusLabel(status: SyncItemStatus): string {
+  if (status === "loading") return "Atualizando...";
+  if (status === "done") return "Concluído";
+  if (status === "error") return "Falhou";
+  return "Aguardando";
 }
 
 async function buscarMelhoresMomentosVideoId(query: string): Promise<string | null> {
@@ -271,6 +286,16 @@ export default function HomeTab() {
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  const [showStartupSyncModal, setShowStartupSyncModal] = useState(false);
+  const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<StartupSyncState>({
+    epg: "pending",
+    movies: "pending",
+    series: "pending",
+    channels: "pending",
+  });
+  const hasTriggeredStartupSyncRef = useRef(false);
+
   const [guiaJogos, setGuiaJogos] = useState<GuiaMatch[]>([]);
   const [jogoFilter, setJogoFilter] = useState<FilterTab>("todos");
   const [loadingJogos, setLoadingJogos] = useState(false);
@@ -365,6 +390,118 @@ export default function HomeTab() {
       .filter((c) => String(c?.category_id) === String(selectedEpgCat))
       .slice(0, 40);
   }, [epgChannels, selectedEpgCat]);
+
+  const runStartupSync = useCallback(async () => {
+    if (isSyncingAll) return;
+    setIsSyncingAll(true);
+    setSyncStatus({
+      epg: "loading",
+      movies: "loading",
+      series: "loading",
+      channels: "loading",
+    });
+
+    const updateStep = (key: keyof StartupSyncState, val: SyncItemStatus) => {
+      setSyncStatus((prev) => ({ ...prev, [key]: val }));
+    };
+
+    try {
+      await Promise.all([
+        (async () => {
+          try {
+            if (typeof loadLive === "function") await loadLive(true);
+            updateStep("channels", "done");
+          } catch {
+            updateStep("channels", "error");
+          }
+        })(),
+        (async () => {
+          try {
+            if (typeof loadVod === "function") await loadVod(true);
+            updateStep("movies", "done");
+          } catch {
+            updateStep("movies", "error");
+          }
+        })(),
+        (async () => {
+          try {
+            if (typeof loadSeries === "function") await loadSeries(true);
+            updateStep("series", "done");
+          } catch {
+            updateStep("series", "error");
+          }
+        })(),
+      ]);
+
+      try {
+        const liveList = useSession.getState().catalog?.live || epgChannels || [];
+        if (
+          session &&
+          Array.isArray(liveList) &&
+          liveList.length > 0 &&
+          typeof (xtream as any)?.shortEpg === "function"
+        ) {
+          const sample = liveList.slice(0, 12);
+          const epgMap: Record<string, EpgProgramInfo> = {};
+          const nowMs = Date.now();
+
+          await Promise.all(
+            sample.map(async (ch: any) => {
+              const chId = String(ch?.stream_id || ch?.id || "");
+              if (!chId) return;
+              const entries = await (xtream as any).shortEpg(session, chId, 6).catch(() => []);
+              if (Array.isArray(entries) && entries.length > 0) {
+                const currentIdx = entries.findIndex((e: any) => {
+                  const start = parseEpgTimestamp(e?.start_timestamp || e?.start);
+                  const stop = parseEpgTimestamp(e?.stop_timestamp || e?.end);
+                  return start > 0 && stop > start && nowMs >= start && nowMs <= stop;
+                });
+                const currentEntry = currentIdx >= 0 ? entries[currentIdx] : entries[0];
+                const nextEntry = currentIdx >= 0 ? entries[currentIdx + 1] : entries[1];
+
+                epgMap[chId] = {
+                  title:
+                    decodeBase64Safe(currentEntry?.title) ||
+                    currentEntry?.title ||
+                    "Programação em direto",
+                  startLabel: formatEpgTime(currentEntry?.start_timestamp || currentEntry?.start),
+                  endLabel: formatEpgTime(currentEntry?.stop_timestamp || currentEntry?.end),
+                  progress: 0.4,
+                  nextTitle: decodeBase64Safe(nextEntry?.title) || nextEntry?.title || undefined,
+                  programs: entries.map((e: any, i: number) => ({
+                    title: decodeBase64Safe(e?.title) || e?.title || "Programa",
+                    startLabel: formatEpgTime(e?.start_timestamp || e?.start),
+                    endLabel: formatEpgTime(e?.stop_timestamp || e?.end),
+                    isCurrent: currentIdx >= 0 ? i === currentIdx : i === 0,
+                  })),
+                };
+              }
+            })
+          );
+
+          if (Object.keys(epgMap).length > 0) {
+            setEpgByChannel((prev) => ({ ...prev, ...epgMap }));
+          }
+        }
+        updateStep("epg", "done");
+      } catch {
+        updateStep("epg", "error");
+      }
+    } finally {
+      setIsSyncingAll(false);
+      setTimeout(() => {
+        setShowStartupSyncModal(false);
+      }, 650);
+    }
+  }, [isSyncingAll, loadLive, loadVod, loadSeries, session, epgChannels]);
+
+  useEffect(() => {
+    if (hasTriggeredStartupSyncRef.current) return;
+    if (!session && (!catalog?.live || catalog.live.length === 0)) return;
+    hasTriggeredStartupSyncRef.current = true;
+    setShowStartupSyncModal(true);
+    runStartupSync();
+  }, [session, catalog?.live, runStartupSync]);
 
   useEffect(() => {
     if (!showEpgModal || !session || filteredEpgChannels.length === 0) return;
@@ -535,6 +672,13 @@ export default function HomeTab() {
 
   const cardW = Math.round(98 * tvScale);
   const cardH = Math.round(132 * tvScale);
+
+  const syncRows: { key: keyof StartupSyncState; label: string; icon: any }[] = [
+    { key: "epg", label: "EPG", icon: "list" },
+    { key: "movies", label: "Filmes", icon: "play-circle-outline" },
+    { key: "series", label: "Séries", icon: "film-outline" },
+    { key: "channels", label: "Canais", icon: "tv-outline" },
+  ];
 
   return (
     <View style={[styles.root, { backgroundColor: "#1B3B4B" }]}>
@@ -820,6 +964,100 @@ export default function HomeTab() {
           </Pressable>
         </View>
       </View>
+
+      {/* MODAL DE ATUALIZAÇÃO NA ABERTURA DO APP */}
+      <Modal
+        visible={showStartupSyncModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => {
+          if (!isSyncingAll) setShowStartupSyncModal(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { maxWidth: 480, height: "auto" }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <View style={styles.modalIconBox}>
+                  <Ionicons name="sync" size={18} color="#E9C46A" />
+                </View>
+                <Text style={styles.modalTitle}>ATUALIZANDO LISTA</Text>
+              </View>
+              {!isSyncingAll && (
+                <Pressable
+                  onPress={() => setShowStartupSyncModal(false)}
+                  style={({ focused }) => [styles.closeBtn, focused && styles.focusHighVis]}
+                  focusable={true}
+                  accessible={true}
+                >
+                  <Ionicons name="close" size={18} color="#FFF" />
+                </Pressable>
+              )}
+            </View>
+
+            <Text style={styles.loadingText}>
+              Sincronizando EPG, Filmes, Séries e Canais...
+            </Text>
+
+            <View style={{ gap: 8, marginVertical: 4 }}>
+              {syncRows.map((row) => {
+                const st = syncStatus[row.key];
+                return (
+                  <View key={row.key} style={styles.syncRowCard}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Ionicons name={row.icon} size={16} color="#E9C46A" />
+                      <Text style={styles.syncRowTitle}>{row.label}</Text>
+                    </View>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {st === "loading" && <ActivityIndicator size="small" color="#E9C46A" />}
+                      <Text
+                        style={[
+                          styles.syncRowStatus,
+                          st === "done" && { color: "#2A9D8F" },
+                          st === "error" && { color: "#EF4444" },
+                        ]}
+                      >
+                        {syncStatusLabel(st)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                focusable={true}
+                accessible={true}
+                disabled={isSyncingAll}
+                onPress={runStartupSync}
+                style={({ focused }) => [
+                  styles.actionPillBtn,
+                  focused && styles.cardFocusedHighVis,
+                  isSyncingAll && { opacity: 0.6 },
+                ]}
+              >
+                <Ionicons name="refresh" size={13} color="#E9C46A" />
+                <Text style={styles.actionPillText}>Atualizar novamente</Text>
+              </Pressable>
+
+              <Pressable
+                focusable={true}
+                accessible={true}
+                onPress={() => setShowStartupSyncModal(false)}
+                style={({ focused }) => [
+                  styles.actionPillGoldBtn,
+                  focused && styles.cardFocusedHighVis,
+                ]}
+              >
+                <Text style={styles.actionPillGoldText}>
+                  {isSyncingAll ? "Aguarde..." : "Continuar"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* MODAL JOGOS DE HOJE */}
       <Modal
@@ -1614,6 +1852,21 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   modalTitle: { color: "#E9C46A", fontSize: 14, fontWeight: "900" },
+
+  syncRowCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#1A1E2D",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  syncRowTitle: { color: "#FFF", fontSize: 12.5, fontWeight: "800" },
+  syncRowStatus: { color: "#9CA3AF", fontSize: 11.5, fontWeight: "700" },
+
   tabToggleRow: { flexDirection: "row", gap: 6 },
   tabBtn: {
     paddingHorizontal: 12,
