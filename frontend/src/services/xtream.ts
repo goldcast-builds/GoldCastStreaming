@@ -302,6 +302,18 @@ export function redactUrl(url: string): string {
 
 const asList = (d: any) => (Array.isArray(d) ? d : []);
 
+function parseTimestampSafe(val: any, fallbackDateStr?: any): number {
+  const num = Number(val);
+  if (Number.isFinite(num) && num > 0) {
+    return num;
+  }
+  if (fallbackDateStr) {
+    const parsed = Date.parse(String(fallbackDateStr));
+    if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
+  }
+  return 0;
+}
+
 export const xtream = {
   liveCategories: async (s: XtreamSession): Promise<Category[]> =>
     asList(await callApi(s.server, s.username, s.password, "get_live_categories")).map((c: any) => ({
@@ -437,15 +449,31 @@ export const xtream = {
     }
   },
 
-  shortEpg: async (s: XtreamSession, streamId: number | string, limit = 4): Promise<EpgEntry[]> => {
+  shortEpg: async (s: XtreamSession, streamId: number | string, limit = 10): Promise<EpgEntry[]> => {
+    if (!s?.server || !streamId) return [];
     try {
-      const d = await callApi(s.server, s.username, s.password, "get_short_epg", { stream_id: streamId, limit });
-      return asList(d?.epg_listings).map((e: any) => ({
+      let d = await callApiNow(s.server, s.username, s.password, "get_short_epg", {
+        stream_id: streamId,
+        limit,
+      }).catch(() => null);
+
+      let list = asList(d?.epg_listings || (Array.isArray(d) ? d : []));
+
+      if (list.length === 0) {
+        d = await callApiNow(s.server, s.username, s.password, "get_simple_data_table", {
+          stream_id: streamId,
+        }).catch(() => null);
+        list = asList(d?.epg_listings || (Array.isArray(d) ? d : [])).slice(0, limit);
+      }
+
+      return list.map((e: any) => ({
         ...e,
-        title: decodeB64(sanitizeText(e.title)),
-        description: decodeB64(sanitizeText(e.description)),
-        start_timestamp: Number(e.start_timestamp),
-        stop_timestamp: Number(e.stop_timestamp),
+        title: sanitizeText(decodeB64(e.title)),
+        description: sanitizeText(decodeB64(e.description)),
+        start: String(e.start || ""),
+        end: String(e.end || e.stop || ""),
+        start_timestamp: parseTimestampSafe(e.start_timestamp, e.start),
+        stop_timestamp: parseTimestampSafe(e.stop_timestamp, e.end || e.stop),
       }));
     } catch {
       return [];
@@ -457,10 +485,27 @@ export default xtream;
 
 function decodeB64(v: any): string {
   if (!v) return "";
+  const str = String(v).trim();
+  if (!str) return "";
+
+  const looksBase64 =
+    str.length >= 4 &&
+    str.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(str);
+
+  if (!looksBase64) return str;
+
   try {
-    const raw = typeof atob === "function" ? atob(String(v)) : String(v);
-    try { return decodeURIComponent(decodeURI(raw)); } catch { return raw; }
+    if (typeof atob === "function") {
+      const bin = atob(str);
+      try {
+        return decodeURIComponent(escape(bin));
+      } catch {
+        return bin;
+      }
+    }
   } catch {
-    return String(v);
+    return str;
   }
+  return str;
 }
