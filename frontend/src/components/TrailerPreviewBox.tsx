@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Pressable,
   Modal,
+  Linking,
 } from "react-native";
 import { Image } from "expo-image";
 import { WebView } from "react-native-webview";
@@ -340,6 +341,12 @@ export function TrailerPreviewBox({
     setCurrentIndex((prev) => (prev + 1) % candidates.length);
   }, [candidates.length]);
 
+  const handleOpenWithoutAds = useCallback(() => {
+    if (!activeVideoId) return;
+    const hyphenUrl = `https://www.yout-ube.com/watch?v=${activeVideoId}`;
+    Linking.openURL(hyphenUrl).catch(() => {});
+  }, [activeVideoId]);
+
   return (
     <View style={styles.wrapper}>
       <View pointerEvents="none" style={styles.badgeRow}>
@@ -414,6 +421,20 @@ export function TrailerPreviewBox({
         </Text>
       </TouchableOpacity>
 
+      {activeVideoId ? (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          focusable={true}
+          accessible={true}
+          onPress={handleOpenWithoutAds}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={styles.noAdsBtn}
+        >
+          <Ionicons name="play-skip-forward-outline" size={13} color={colors.gold} />
+          <Text style={styles.noAdsText}>Assistir sem propaganda?</Text>
+        </TouchableOpacity>
+      ) : null}
+
       <Modal
         visible={playerVisible}
         animationType="fade"
@@ -447,7 +468,6 @@ export function TrailerPreviewBox({
                 allowsInlineMediaPlayback={true}
                 mediaPlaybackRequiresUserAction={false}
                 scalesPageToFit={true}
-                userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
               />
             )}
           </View>
@@ -573,6 +593,22 @@ const styles = StyleSheet.create({
     color: "#FCA5A5",
     fontSize: 9.5,
     fontWeight: "800",
+  },
+  noAdsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(233, 196, 106, 0.16)",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+  },
+  noAdsText: {
+    color: colors.gold,
+    fontSize: 10.5,
+    fontWeight: "900",
   },
   modalOverlay: {
     flex: 1,
