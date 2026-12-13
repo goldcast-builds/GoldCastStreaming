@@ -4,7 +4,6 @@ import {
   StyleSheet,
   ActivityIndicator,
   Text,
-  TouchableOpacity,
   Pressable,
   Modal,
   Linking,
@@ -92,13 +91,11 @@ function extractYouTubeId(raw?: string | null): string | null {
 }
 
 function buildTrailerPlayerUrl(videoId: string): string {
-  return `https://www.youtube.com/embed/${encodeURIComponent(
-    videoId
-  )}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+  return `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
 }
 
 function buildNormalSearchUrl(query: string): string {
-  return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  return `https://m.youtube.com/results?search_query=${encodeURIComponent(query)}`;
 }
 
 function extractSearchCandidates(htmlText: string): Array<{ videoId: string; videoTitle: string }> {
@@ -354,13 +351,15 @@ export function TrailerPreviewBox({
         <Text style={styles.badgeText}>TRAILER OFICIAL</Text>
       </View>
 
-      <TouchableOpacity
-        activeOpacity={0.85}
+      <Pressable
         focusable={true}
         accessible={true}
         onPress={handleOpenTrailer}
         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        style={styles.container}
+        style={({ pressed, focused }) => [
+          styles.container,
+          (pressed || focused) && styles.pressedBorder,
+        ]}
       >
         {loading && !previewImageUri ? (
           <View pointerEvents="none" style={styles.loadingBox}>
@@ -403,15 +402,17 @@ export function TrailerPreviewBox({
             </View>
           </>
         )}
-      </TouchableOpacity>
+      </Pressable>
 
-      <TouchableOpacity
-        activeOpacity={0.85}
+      <Pressable
         focusable={true}
         accessible={true}
         onPress={handleReportIncorrect}
         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        style={styles.reportBtn}
+        style={({ pressed, focused }) => [
+          styles.reportBtn,
+          (pressed || focused) && styles.pressedReport,
+        ]}
       >
         <Ionicons name="alert-circle-outline" size={12} color="#EF4444" />
         <Text style={styles.reportText}>
@@ -419,20 +420,22 @@ export function TrailerPreviewBox({
             ? `Não é este o trailer? Trocar (${currentIndex + 1}/${candidates.length})`
             : "Não é este o trailer? Abrir / Trocar"}
         </Text>
-      </TouchableOpacity>
+      </Pressable>
 
       {activeVideoId ? (
-        <TouchableOpacity
-          activeOpacity={0.85}
+        <Pressable
           focusable={true}
           accessible={true}
           onPress={handleOpenWithoutAds}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          style={styles.noAdsBtn}
+          style={({ pressed, focused }) => [
+            styles.noAdsBtn,
+            (pressed || focused) && styles.pressedNoAds,
+          ]}
         >
-          <Ionicons name="play-skip-forward-outline" size={13} color={colors.gold} />
+          <Ionicons name="play-skip-forward-outline" size={13} color="#000" />
           <Text style={styles.noAdsText}>Assistir sem propaganda?</Text>
-        </TouchableOpacity>
+        </Pressable>
       ) : null}
 
       <Modal
@@ -516,6 +519,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  pressedBorder: {
+    borderColor: "#FFD700",
+    transform: [{ scale: 0.98 }],
+  },
   thumbImage: {
     ...StyleSheet.absoluteFillObject,
   },
@@ -582,12 +589,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(239, 68, 68, 0.16)",
+    backgroundColor: "rgba(239, 68, 68, 0.22)",
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.4)",
+    borderColor: "rgba(239, 68, 68, 0.5)",
+  },
+  pressedReport: {
+    backgroundColor: "rgba(239, 68, 68, 0.45)",
   },
   reportText: {
     color: "#FCA5A5",
@@ -598,15 +608,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(233, 196, 106, 0.16)",
-    paddingHorizontal: 10,
+    backgroundColor: colors.gold,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1.5,
-    borderColor: colors.gold,
+    borderColor: "#FFF",
+  },
+  pressedNoAds: {
+    backgroundColor: "#FFD700",
+    transform: [{ scale: 0.98 }],
   },
   noAdsText: {
-    color: colors.gold,
+    color: "#000",
     fontSize: 10.5,
     fontWeight: "900",
   },
