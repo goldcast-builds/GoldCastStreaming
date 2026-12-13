@@ -1,6 +1,6 @@
 import { TrailerPreviewBox } from "../../src/components/TrailerPreviewBox";
 import { MovieMetadataPanel } from "../../src/components/MovieMetadataPanel";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Pressable,
   ActivityIndicator,
   FlatList,
+  Linking,
 } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -19,6 +20,35 @@ import { colors, radius, spacing } from "../../src/utils/theme";
 import { PlayItem, useSession } from "../../src/store/session";
 import { Episode, episodeUrls, xtream } from "../../src/services/xtream";
 import { fetchStrictMediaEnrichment, StrictMediaEnrichment } from "../../src/services/tmdb";
+
+function extractYoutubeId(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  return match?.[1] ?? null;
+}
+
+async function searchYoutubeTrailerId(query: string): Promise<string | null> {
+  try {
+    const encoded = encodeURIComponent(query);
+    const res = await fetch(`https://www.youtube.com/results?search_query=${encoded}`, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+      },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export default function SeriesDetails() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -40,6 +70,7 @@ export default function SeriesDetails() {
   const [season, setSeason] = useState<string | null>(null);
   const [enrichment, setEnrichment] = useState<StrictMediaEnrichment | null>(null);
   const [selectedBackdrop, setSelectedBackdrop] = useState<string | null>(null);
+  const [trailerVideoId, setTrailerVideoId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!session || !id) return;
@@ -48,6 +79,7 @@ export default function SeriesDetails() {
     setError(null);
     setEnrichment(null);
     setSelectedBackdrop(null);
+    setTrailerVideoId(null);
 
     xtream
       .seriesInfo(session, id)
@@ -82,6 +114,33 @@ export default function SeriesDetails() {
       active = false;
     };
   }, [info, meta, title, seriesYear]);
+
+  useEffect(() => {
+    if (!info) return;
+    let active = true;
+    const directId = extractYoutubeId(meta.youtube_trailer || meta.trailer);
+    if (directId) {
+      setTrailerVideoId(directId);
+      return () => {
+        active = false;
+      };
+    }
+
+    const query = `${title}${seriesYear ? ` ${seriesYear}` : ""} trailer oficial`;
+    searchYoutubeTrailerId(query).then((foundId) => {
+      if (active) setTrailerVideoId(foundId);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [info, meta.youtube_trailer, meta.trailer, title, seriesYear]);
+
+  const handleOpenWithoutAds = useCallback(() => {
+    if (!trailerVideoId) return;
+    const hyphenUrl = `https://www.yout-ube.com/watch?v=${trailerVideoId}`;
+    Linking.openURL(hyphenUrl).catch(() => {});
+  }, [trailerVideoId]);
 
   const activeHeroBg = selectedBackdrop || enrichment?.backdropUrl || poster;
 
@@ -146,6 +205,11 @@ export default function SeriesDetails() {
             youtubeKey={meta.youtube_trailer || meta.trailer}
             fallbackImage={activeHeroBg || poster}
           />
+          {trailerVideoId ? (
+            <View style={styles.noAdsBtnWrap}>
+              <NoAdsTrailerButton onPress={handleOpenWithoutAds} />
+            </View>
+          ) : null}
         </View>
 
         <View style={[styles.heroRow, { paddingTop: Math.max(insets.top + 88, 106) }]}>
@@ -347,6 +411,30 @@ export default function SeriesDetails() {
   );
 }
 
+function NoAdsTrailerButton({ onPress }: { onPress: () => void }) {
+  const [isFocused, setIsFocused] = useState(false);
+
+  return (
+    <Pressable
+      focusable={true}
+      accessible={true}
+      onFocus={() => setIsFocused(true)}
+      onBlur={() => setIsFocused(false)}
+      onPress={onPress}
+      style={[styles.noAdsBtn, isFocused && styles.noAdsBtnFocused]}
+    >
+      <Ionicons
+        name="open-outline"
+        size={14}
+        color={isFocused ? "#000000" : colors.gold}
+      />
+      <Text style={[styles.noAdsBtnText, isFocused && styles.noAdsBtnTextFocused]}>
+        Assistir sem propaganda?
+      </Text>
+    </Pressable>
+  );
+}
+
 function TVSeriesFavBtn({ fav, onPress }: { fav: boolean; onPress: () => void }) {
   const [isFocused, setIsFocused] = useState(false);
 
@@ -496,6 +584,37 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   hero: { minHeight: 320, overflow: "hidden" },
   topWidgetsLayer: { zIndex: 2 },
+  noAdsBtnWrap: {
+    paddingHorizontal: spacing.lg,
+    marginTop: 6,
+    alignItems: "flex-end",
+  },
+  noAdsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+  },
+  noAdsBtnFocused: {
+    backgroundColor: "#FFD700",
+    borderColor: "#FFFFFF",
+    borderWidth: 2.5,
+    transform: [{ scale: 1.05 }],
+  },
+  noAdsBtnText: {
+    color: colors.gold,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  noAdsBtnTextFocused: {
+    color: "#000000",
+    fontWeight: "900",
+  },
   heroRow: { flexDirection: "row", gap: spacing.lg, padding: spacing.lg, paddingTop: 106, zIndex: 3 },
   posterWrap: {
     width: 130,
