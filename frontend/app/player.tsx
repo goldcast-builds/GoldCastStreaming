@@ -23,6 +23,15 @@ import { useSession, PlayItem } from "../src/store/session";
 
 const STREAM_SEGMENTS = ["/live/", "/movie/", "/series/", "/timeshift/"];
 
+interface EpgProgramItem {
+  id: string;
+  title: string;
+  description: string;
+  startLabel: string;
+  endLabel: string;
+  isNow: boolean;
+}
+
 function getSessionCreds(sessionObj: any) {
   const server = String(sessionObj?.server || sessionObj?.url || "").trim().replace(/\/+$/, "");
   const username = String(
@@ -32,6 +41,102 @@ function getSessionCreds(sessionObj: any) {
     sessionObj?.pass || sessionObj?.password || sessionObj?.userInfo?.password || ""
   ).trim();
   return { server, username, password };
+}
+
+function decodeMaybeBase64(raw: unknown): string {
+  const str = String(raw ?? "").trim();
+  if (!str) return "";
+  if (/^[A-Za-z0-9+/=]{8,}$/.test(str) && str.length % 4 === 0) {
+    try {
+      if (typeof atob === "function") {
+        const binary = atob(str);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        if (typeof TextDecoder === "function") {
+          const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
+          if (decoded && !/[\u0000-\u0008\u000E-\u001F]/.test(decoded)) {
+            return decoded;
+          }
+        }
+      }
+    } catch {
+      // Se não for Base64 válido, devolve original
+    }
+  }
+  return str;
+}
+
+function parseEpgDate(raw: unknown, fallbackTs?: unknown): Date | null {
+  const tsNum = Number(fallbackTs);
+  if (!Number.isNaN(tsNum) && tsNum > 100000000) {
+    const ms = tsNum > 1e12 ? tsNum : tsNum * 1000;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    const d = new Date(n > 1e12 ? n : n * 1000);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+
+  const normalized = s.includes("T") ? s : s.replace(" ", "T");
+  const d = new Date(normalized);
+  if (!Number.isNaN(d.getTime())) return d;
+
+  return null;
+}
+
+function formatTimeHHMM(date: Date | null, fallbackRaw?: unknown): string {
+  if (date && !Number.isNaN(date.getTime())) {
+    const hh = String(date.getHours()).padStart(2, "0");
+    const mm = String(date.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+  const match = String(fallbackRaw ?? "").match(/(\d{2}:\d{2})/);
+  return match ? match[1] : "--:--";
+}
+
+function normalizeEpgListings(payload: any): EpgProgramItem[] {
+  const rawList = Array.isArray(payload?.epg_listings)
+    ? payload.epg_listings
+    : Array.isArray(payload)
+    ? payload
+    : [];
+
+  const nowMs = Date.now();
+
+  return rawList
+    .map((entry: any, idx: number) => {
+      const title = decodeMaybeBase64(entry?.title) || "Programa sem título";
+      const description = decodeMaybeBase64(entry?.description);
+
+      const startDate = parseEpgDate(entry?.start, entry?.start_timestamp);
+      const stopDate = parseEpgDate(entry?.end ?? entry?.stop, entry?.stop_timestamp);
+
+      const startMs = startDate ? startDate.getTime() : 0;
+      const stopMs = stopDate ? stopDate.getTime() : 0;
+
+      const isNow =
+        entry?.now_playing === 1 ||
+        entry?.now_playing === true ||
+        (startMs > 0 && stopMs > 0 && nowMs >= startMs && nowMs <= stopMs);
+
+      return {
+        id: String(entry?.id ?? `${startMs || idx}-${idx}`),
+        title,
+        description,
+        startLabel: formatTimeHHMM(startDate, entry?.start),
+        endLabel: formatTimeHHMM(stopDate, entry?.end ?? entry?.stop),
+        isNow,
+      };
+    })
+    .filter((item) => !!item.title);
 }
 
 function normalizeUrlForSession(rawUrl: string, sessionObj: any): string {
@@ -115,6 +220,9 @@ export default function PlayerScreen() {
   const addRecent = useSession((s: any) => s.addRecent);
 
   const [channelPickerVisible, setChannelPickerVisible] = useState(false);
+  const [epgModalVisible, setEpgModalVisible] = useState(false);
+  const [epgList, setEpgList] = useState<EpgProgramItem[]>([]);
+  const [epgLoading, setEpgLoading] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [urlIndex, setUrlIndex] = useState(0);
@@ -165,6 +273,52 @@ export default function PlayerScreen() {
       ""
     );
   }, [rawParams, activePlayItem]);
+
+  const loadChannelEpg = useCallback(async () => {
+    if (!isLive || !streamId) {
+      setEpgList([]);
+      return;
+    }
+
+    const { server, username, password } = getSessionCreds(session);
+    if (!server || !username || !password) {
+      setEpgList([]);
+      return;
+    }
+
+    setEpgLoading(true);
+    try {
+      const endpoint = `${server}/player_api.php?username=${encodeURIComponent(
+        username
+      )}&password=${encodeURIComponent(password)}&action=get_short_epg&stream_id=${encodeURIComponent(
+        String(streamId)
+      )}&limit=12`;
+
+      const res = await fetch(endpoint);
+      if (!res.ok) {
+        setEpgList([]);
+        return;
+      }
+      const data = await res.json();
+      setEpgList(normalizeEpgListings(data));
+    } catch {
+      setEpgList([]);
+    } finally {
+      setEpgLoading(false);
+    }
+  }, [isLive, streamId, session]);
+
+  useEffect(() => {
+    setEpgList([]);
+    if (isLive && streamId) {
+      loadChannelEpg();
+    }
+  }, [isLive, streamId, loadChannelEpg]);
+
+  const currentProgram = useMemo(() => {
+    if (epgList.length === 0) return null;
+    return epgList.find((p) => p.isNow) || epgList[0];
+  }, [epgList]);
 
   const progressKey = useMemo(() => {
     if (activePlayItem?.progressKey) return activePlayItem.progressKey;
@@ -267,6 +421,8 @@ export default function PlayerScreen() {
       };
 
       setChannelPickerVisible(false);
+      setEpgModalVisible(false);
+      setEpgList([]);
       setErrorMsg(null);
       setUrlIndex(0);
       lastLaunchKeyRef.current = "";
@@ -436,37 +592,56 @@ export default function PlayerScreen() {
           <Text style={styles.backBtnText}>Voltar</Text>
         </Pressable>
 
-        {isLive && liveChannelsList.length > 0 && (
+        {isLive && (
           <View style={styles.zappingHeaderGroup}>
-            <Pressable
-              focusable={true}
-              accessible={true}
-              style={({ focused }) => [styles.zappingBtn, focused && styles.cardFocused]}
-              onPress={() => handleStepChannel(-1)}
-            >
-              <Ionicons name="chevron-back" size={18} color="#FFF" />
-              <Text style={styles.zappingBtnText}>Anterior</Text>
-            </Pressable>
+            {liveChannelsList.length > 0 && (
+              <Pressable
+                focusable={true}
+                accessible={true}
+                style={({ focused }) => [styles.zappingBtn, focused && styles.cardFocused]}
+                onPress={() => handleStepChannel(-1)}
+              >
+                <Ionicons name="chevron-back" size={18} color="#FFF" />
+                <Text style={styles.zappingBtnText}>Anterior</Text>
+              </Pressable>
+            )}
 
             <Pressable
               focusable={true}
               accessible={true}
               style={({ focused }) => [styles.zappingBtnGold, focused && styles.cardFocused]}
-              onPress={() => setChannelPickerVisible(true)}
+              onPress={() => {
+                if (epgList.length === 0 && !epgLoading) loadChannelEpg();
+                setEpgModalVisible(true);
+              }}
             >
-              <Ionicons name="list" size={16} color="#000" />
-              <Text style={styles.zappingBtnGoldText}>Canais</Text>
+              <Ionicons name="calendar-outline" size={16} color="#000" />
+              <Text style={styles.zappingBtnGoldText}>EPG</Text>
             </Pressable>
 
-            <Pressable
-              focusable={true}
-              accessible={true}
-              style={({ focused }) => [styles.zappingBtn, focused && styles.cardFocused]}
-              onPress={() => handleStepChannel(1)}
-            >
-              <Text style={styles.zappingBtnText}>Próximo</Text>
-              <Ionicons name="chevron-forward" size={18} color="#FFF" />
-            </Pressable>
+            {liveChannelsList.length > 0 && (
+              <>
+                <Pressable
+                  focusable={true}
+                  accessible={true}
+                  style={({ focused }) => [styles.zappingBtn, focused && styles.cardFocused]}
+                  onPress={() => setChannelPickerVisible(true)}
+                >
+                  <Ionicons name="list" size={16} color="#FFF" />
+                  <Text style={styles.zappingBtnText}>Canais</Text>
+                </Pressable>
+
+                <Pressable
+                  focusable={true}
+                  accessible={true}
+                  style={({ focused }) => [styles.zappingBtn, focused && styles.cardFocused]}
+                  onPress={() => handleStepChannel(1)}
+                >
+                  <Text style={styles.zappingBtnText}>Próximo</Text>
+                  <Ionicons name="chevron-forward" size={18} color="#FFF" />
+                </Pressable>
+              </>
+            )}
           </View>
         )}
       </View>
@@ -484,6 +659,28 @@ export default function PlayerScreen() {
         <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>
+
+        {isLive && (
+          <View style={styles.epgSummaryBox}>
+            <View style={styles.epgSummaryHeader}>
+              <Ionicons name="radio-outline" size={15} color={colors.gold} />
+              <Text style={styles.epgSummaryLabel}>
+                {epgLoading ? "A carregar grade (EPG)..." : "PROGRAMAÇÃO DO CANAL"}
+              </Text>
+            </View>
+            {currentProgram ? (
+              <Text style={styles.epgSummaryProgram} numberOfLines={2}>
+                {currentProgram.startLabel} - {currentProgram.endLabel} · {currentProgram.title}
+              </Text>
+            ) : (
+              <Text style={styles.epgSummaryEmpty}>
+                {epgLoading
+                  ? "A consultar horários..."
+                  : "Sem grade disponível no momento para este canal."}
+              </Text>
+            )}
+          </View>
+        )}
 
         <Text style={styles.subtitle}>
           A transmissão está a ser processada com aceleração de hardware nativa e sincronização de histórico ativa.
@@ -542,6 +739,71 @@ export default function PlayerScreen() {
         </View>
       </View>
 
+      {/* MODAL DA GRADE EPG */}
+      <Modal
+        visible={epgModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setEpgModalVisible(false)}
+      >
+        <View style={styles.pickerOverlay}>
+          <View style={styles.pickerCard}>
+            <View style={styles.pickerHeader}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.pickerTitle}>Grade de Programação (EPG)</Text>
+                <Text style={styles.epgChannelSub} numberOfLines={1}>
+                  {title}
+                </Text>
+              </View>
+              <Pressable
+                focusable={true}
+                accessible={true}
+                onPress={() => setEpgModalVisible(false)}
+                style={({ focused }) => [styles.pickerClose, focused && styles.cardFocused]}
+              >
+                <Ionicons name="close" size={20} color="#FFF" />
+              </Pressable>
+            </View>
+
+            {epgLoading ? (
+              <ActivityIndicator color={colors.gold} style={{ marginVertical: 24 }} />
+            ) : epgList.length === 0 ? (
+              <Text style={styles.epgModalEmpty}>
+                Nenhuma programação encontrada para este canal.
+              </Text>
+            ) : (
+              <FlatList
+                data={epgList}
+                keyExtractor={(item) => item.id}
+                showsVerticalScrollIndicator={false}
+                removeClippedSubviews={false}
+                renderItem={({ item }) => (
+                  <View style={[styles.epgRow, item.isNow && styles.epgRowNow]}>
+                    <View style={styles.epgTimeCol}>
+                      <Text style={styles.epgTimeText}>
+                        {item.startLabel} - {item.endLabel}
+                      </Text>
+                      {item.isNow && <Text style={styles.epgNowBadge}>AGORA</Text>}
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={styles.epgProgTitle} numberOfLines={2}>
+                        {item.title}
+                      </Text>
+                      {!!item.description && (
+                        <Text style={styles.epgProgDesc} numberOfLines={3}>
+                          {item.description}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                )}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE TROCA RÁPIDA DE CANAL */}
       <Modal
         visible={channelPickerVisible}
         transparent={true}
@@ -713,6 +975,36 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginBottom: 8,
   },
+  epgSummaryBox: {
+    width: "100%",
+    backgroundColor: "#121622",
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(229, 169, 59, 0.28)",
+    padding: 12,
+    marginBottom: spacing.md,
+    gap: 4,
+  },
+  epgSummaryHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  epgSummaryLabel: {
+    color: colors.gold,
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
+  epgSummaryProgram: {
+    color: "#F3F4F6",
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  epgSummaryEmpty: {
+    color: "#8E929C",
+    fontSize: 12,
+  },
   subtitle: {
     color: "#8E929C",
     fontSize: 13,
@@ -823,6 +1115,59 @@ const styles = StyleSheet.create({
     color: colors.gold,
     fontSize: 15,
     fontWeight: "800",
+  },
+  epgChannelSub: {
+    color: "#9CA3AF",
+    fontSize: 12,
+  },
+  epgModalEmpty: {
+    color: "#9CA3AF",
+    fontSize: 13,
+    textAlign: "center",
+    paddingVertical: 20,
+  },
+  epgRow: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#1A1E2D",
+    marginBottom: 8,
+    borderWidth: 1.5,
+    borderColor: "transparent",
+  },
+  epgRowNow: {
+    borderColor: colors.gold,
+    backgroundColor: "#222638",
+  },
+  epgTimeCol: {
+    width: 96,
+    gap: 4,
+  },
+  epgTimeText: {
+    color: "#D1D5DB",
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  epgNowBadge: {
+    alignSelf: "flex-start",
+    backgroundColor: colors.gold,
+    color: "#000",
+    fontSize: 9.5,
+    fontWeight: "900",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  epgProgTitle: {
+    color: "#FFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  epgProgDesc: {
+    color: "#9CA3AF",
+    fontSize: 11.5,
+    lineHeight: 16,
   },
   pickerClose: {
     width: 34,
