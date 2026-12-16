@@ -107,39 +107,26 @@ function buildEmbedHtml(videoId: string, mode: PlayerMode): string {
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       html, body {
-        width: 100%;
-        height: 100%;
+        width: 100vw;
+        height: 100vh;
         background-color: #000000;
         overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .player-wrap {
-        position: relative;
-        width: 100%;
-        height: 100%;
-        background: #000;
       }
       iframe {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
+        display: block;
+        width: 100vw;
+        height: 100vh;
         border: 0;
       }
     </style>
   </head>
   <body>
-    <div class="player-wrap">
-      <iframe
-        src="${src}"
-        title="Trailer"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-        allowfullscreen
-      ></iframe>
-    </div>
+    <iframe
+      src="${src}"
+      title="Trailer"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+      allowfullscreen
+    ></iframe>
   </body>
 </html>`;
 }
@@ -508,7 +495,9 @@ export function TrailerPreviewBox({
                   {activeCandidate?.title || title}
                 </Text>
                 <Text style={styles.modalModeTag}>
-                  {playerMode === "nocookie" ? "Modo Sem Propaganda (No-Cookie)" : "Player de Trailer"}
+                  {playerMode === "nocookie"
+                    ? "Modo Sem Propaganda (No-Cookie)"
+                    : "Player de Trailer"}
                 </Text>
               </View>
               <Pressable
@@ -529,6 +518,7 @@ export function TrailerPreviewBox({
                   key={`${activeVideoId}-${playerMode}`}
                   source={{ html: embedHtml, baseUrl: "https://www.youtube-nocookie.com" }}
                   style={styles.webview}
+                  androidLayerType="hardware"
                   scrollEnabled={false}
                   bounces={false}
                   javaScriptEnabled={true}
@@ -702,8 +692,8 @@ const styles = StyleSheet.create({
     padding: 18,
   },
   modalBox: {
-    width: "100%",
-    maxWidth: 860,
+    width: "92%",
+    maxWidth: 820,
     backgroundColor: "#11161F",
     borderRadius: 14,
     overflow: "hidden",
@@ -753,11 +743,11 @@ const styles = StyleSheet.create({
   playerFrame: {
     width: "100%",
     aspectRatio: 16 / 9,
-    maxHeight: "76%",
     backgroundColor: "#000",
   },
   webview: {
-    flex: 1,
+    width: "100%",
+    height: "100%",
     backgroundColor: "#000",
   },
   emptyPlayerBox: {
