@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -91,7 +91,7 @@ function extractYouTubeId(raw?: string | null): string | null {
 }
 
 function buildTrailerPlayerUrl(videoId: string): string {
-  return `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
 }
 
 function buildNormalSearchUrl(query: string): string {
@@ -205,6 +205,8 @@ export function TrailerPreviewBox({
   fallbackImage,
 }: TrailerPreviewProps) {
   const initialKey = extractYouTubeId(youtubeKey);
+  const mediaKey = `${title}::${year ?? ""}::${mediaType ?? ""}::${initialKey ?? ""}`;
+  const lastMediaKeyRef = useRef<string>(mediaKey);
 
   const [candidates, setCandidates] = useState<CandidateVideo[]>(
     initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
@@ -215,14 +217,16 @@ export function TrailerPreviewBox({
   const [playerVisible, setPlayerVisible] = useState(false);
 
   useEffect(() => {
-    const parsedKey = extractYouTubeId(youtubeKey);
-    setCurrentIndex(0);
-    setThumbFailed(false);
-    setPlayerVisible(false);
-    setCandidates(
-      parsedKey ? [{ videoId: parsedKey, title: `${title} Trailer`, score: 100 }] : []
-    );
-  }, [title, year, mediaType, youtubeKey]);
+    if (lastMediaKeyRef.current !== mediaKey) {
+      lastMediaKeyRef.current = mediaKey;
+      setCurrentIndex(0);
+      setThumbFailed(false);
+      setPlayerVisible(false);
+      setCandidates(
+        initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
+      );
+    }
+  }, [mediaKey, title, initialKey]);
 
   useEffect(() => {
     setThumbFailed(false);
@@ -296,7 +300,7 @@ export function TrailerPreviewBox({
 
         if (isMounted && finalList.length > 0) {
           setCandidates(finalList);
-          setCurrentIndex(0);
+          setCurrentIndex((prev) => (prev < finalList.length ? prev : 0));
         }
       } catch {
         // Mantém fallback seguro sem quebrar
@@ -311,7 +315,7 @@ export function TrailerPreviewBox({
     return () => {
       isMounted = false;
     };
-  }, [title, year, mediaType, youtubeKey]);
+  }, [mediaKey, title, year, mediaType, youtubeKey]);
 
   const activeCandidate = candidates[currentIndex] ?? null;
   const activeVideoId = activeCandidate?.videoId ?? null;
@@ -355,7 +359,6 @@ export function TrailerPreviewBox({
         focusable={true}
         accessible={true}
         onPress={handleOpenTrailer}
-        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         style={({ pressed, focused }) => [
           styles.container,
           (pressed || focused) && styles.pressedBorder,
@@ -408,7 +411,6 @@ export function TrailerPreviewBox({
         focusable={true}
         accessible={true}
         onPress={handleReportIncorrect}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         style={({ pressed, focused }) => [
           styles.reportBtn,
           (pressed || focused) && styles.pressedReport,
@@ -427,7 +429,6 @@ export function TrailerPreviewBox({
           focusable={true}
           accessible={true}
           onPress={handleOpenWithoutAds}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           style={({ pressed, focused }) => [
             styles.noAdsBtn,
             (pressed || focused) && styles.pressedNoAds,
@@ -489,7 +490,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     gap: 6,
     zIndex: 100,
-    elevation: 40,
   },
   badgeRow: {
     flexDirection: "row",
