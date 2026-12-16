@@ -27,6 +27,8 @@ interface CandidateVideo {
   score: number;
 }
 
+const THUMB_VARIANTS = ["hqdefault.jpg", "mqdefault.jpg", "0.jpg"] as const;
+
 const NOISE_TAGS = [
   /\b(4k|uhd|fhd|hd|1080p|720p|480p|hdr|dv|dolby\s*vision|web-?dl|webrip|bluray|bdrip|camrip|x264|x265|hevc|aac|dual\s*audio)\b/gi,
   /\b(dublado|legendado|nacional|pt-?br|multi|completo|epis[oó]dio\s*\d+|ep\.?\s*\d+|temp\.?\s*\d+|s\d{1,2}e\d{1,2}|season\s*\d+)\b/gi,
@@ -212,15 +214,15 @@ export function TrailerPreviewBox({
     initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
   );
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [thumbVariantIndex, setThumbVariantIndex] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [thumbFailed, setThumbFailed] = useState(false);
   const [playerVisible, setPlayerVisible] = useState(false);
 
   useEffect(() => {
     if (lastMediaKeyRef.current !== mediaKey) {
       lastMediaKeyRef.current = mediaKey;
       setCurrentIndex(0);
-      setThumbFailed(false);
+      setThumbVariantIndex(0);
       setPlayerVisible(false);
       setCandidates(
         initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
@@ -229,7 +231,7 @@ export function TrailerPreviewBox({
   }, [mediaKey, title, initialKey]);
 
   useEffect(() => {
-    setThumbFailed(false);
+    setThumbVariantIndex(0);
   }, [currentIndex]);
 
   useEffect(() => {
@@ -301,6 +303,7 @@ export function TrailerPreviewBox({
         if (isMounted && finalList.length > 0) {
           setCandidates(finalList);
           setCurrentIndex((prev) => (prev < finalList.length ? prev : 0));
+          setThumbVariantIndex(0);
         }
       } catch {
         // Mantém fallback seguro sem quebrar
@@ -321,9 +324,13 @@ export function TrailerPreviewBox({
   const activeVideoId = activeCandidate?.videoId ?? null;
 
   const previewImageUri =
-    activeVideoId && !thumbFailed
-      ? `https://img.youtube.com/vi/${activeVideoId}/hqdefault.jpg`
+    activeVideoId && thumbVariantIndex < THUMB_VARIANTS.length
+      ? `https://img.youtube.com/vi/${activeVideoId}/${THUMB_VARIANTS[thumbVariantIndex]}`
       : fallbackImage || "";
+
+  const handleThumbError = useCallback(() => {
+    setThumbVariantIndex((prev) => prev + 1);
+  }, []);
 
   const cleanQuery = `${cleanMediaTitle(title) || title.trim()} trailer oficial`;
   const targetUrl = activeVideoId
@@ -373,12 +380,13 @@ export function TrailerPreviewBox({
           <>
             {previewImageUri ? (
               <Image
+                key={`${activeVideoId || "fb"}-${thumbVariantIndex}`}
                 source={{ uri: previewImageUri }}
                 style={styles.thumbImage}
                 contentFit="cover"
                 cachePolicy="memory-disk"
                 pointerEvents="none"
-                onError={() => setThumbFailed(true)}
+                onError={handleThumbError}
               />
             ) : (
               <View pointerEvents="none" style={styles.fallbackBg}>
