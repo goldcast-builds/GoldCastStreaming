@@ -118,12 +118,17 @@ export default function MovieDetails() {
               contentFit="cover"
               blurRadius={selectedScene ? 2 : 9}
               cachePolicy="memory-disk"
+              pointerEvents="none"
             />
           ) : null}
-          <LinearGradient colors={["rgba(0,0,0,0.35)", colors.bg]} style={StyleSheet.absoluteFill} />
+          <LinearGradient
+            colors={["rgba(0,0,0,0.35)", colors.bg]}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
 
           {/* PAINEL DE AVALIAÇÕES E TRAILER NO TOPO */}
-          <View style={styles.topWidgetsLayer}>
+          <View pointerEvents="box-none" style={styles.topWidgetsLayer}>
             <MovieMetadataPanel title={title} />
             <TrailerPreviewBox
               title={title}
@@ -134,7 +139,10 @@ export default function MovieDetails() {
             />
           </View>
 
-          <View style={[styles.heroRow, { paddingTop: Math.max(insets.top + 88, 106) }]}>
+          <View
+            pointerEvents="box-none"
+            style={[styles.heroRow, { paddingTop: Math.max(insets.top + 88, 106) }]}
+          >
             <View style={styles.posterWrap}>
               {poster ? (
                 <Image
@@ -147,7 +155,7 @@ export default function MovieDetails() {
                 <Ionicons name="film" size={40} color={colors.textDim} />
               )}
             </View>
-            <View style={{ flex: 1, justifyContent: "flex-end", gap: 6, zIndex: 3 }}>
+            <View pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end", gap: 6, zIndex: 3 }}>
               <Text style={styles.title}>{title}</Text>
               {rows.slice(0, 3).map(([k, v]) => (
                 <Text key={k} style={styles.metaLine} numberOfLines={1}>
