@@ -671,8 +671,8 @@ export default function HomeTab() {
     outputRange: [-520, 0],
   });
 
-  const cardW = Math.round(98 * tvScale);
-  const cardH = Math.round(132 * tvScale);
+  const cardW = Math.round(92 * tvScale);
+  const cardH = Math.round(114 * tvScale);
 
   const syncRows: { key: keyof StartupSyncState; label: string; icon: any }[] = [
     { key: "epg", label: "EPG", icon: "list" },
@@ -754,7 +754,7 @@ export default function HomeTab() {
             <Text style={[styles.sectionCategoryTitle, { fontSize: Math.round(13 * tvScale) }]}>
               🎬 Filmes | Novidades
             </Text>
-            <View style={[styles.tickerWrapper, { height: cardH + 10 }]}>
+            <View style={[styles.tickerWrapper, { height: cardH + 8 }]}>
               <Animated.View
                 style={[styles.tickerTrack, { transform: [{ translateX: translateXMovies }] }]}
               >
@@ -800,7 +800,7 @@ export default function HomeTab() {
             <Text style={[styles.sectionCategoryTitle, { fontSize: Math.round(13 * tvScale) }]}>
               🍿 Séries | Em Alta
             </Text>
-            <View style={[styles.tickerWrapper, { height: cardH + 10 }]}>
+            <View style={[styles.tickerWrapper, { height: cardH + 8 }]}>
               <Animated.View
                 style={[styles.tickerTrack, { transform: [{ translateX: translateXSeries }] }]}
               >
@@ -841,11 +841,10 @@ export default function HomeTab() {
             </View>
           </View>
 
-          {/* ATUALIZAÇÃO DIÁRIA ABAIXO DE SÉRIES */}
-          <DailyUpdatesButton />
-
-          {/* BARRA INFERIOR DE BOTÕES */}
+          {/* TODOS OS BOTÕES ENCAIXADOS LOGO ABAIXO DE SÉRIES | EM ALTA */}
           <View style={styles.bottomBarBelow}>
+            <DailyUpdatesButton compact={true} />
+
             <Pressable
               focusable={true}
               accessible={true}
@@ -855,8 +854,8 @@ export default function HomeTab() {
                 focused && styles.cardFocusedHighVis,
               ]}
             >
-              <Ionicons name="football-outline" size={20} color="#FFF" />
-              <Text style={[styles.bottomCardText, { fontSize: Math.round(11 * tvScale) }]}>
+              <Ionicons name="football-outline" size={18} color="#FFF" />
+              <Text style={[styles.bottomCardText, { fontSize: Math.round(10.5 * tvScale) }]}>
                 JOGOS DE HOJE
               </Text>
             </Pressable>
@@ -870,8 +869,8 @@ export default function HomeTab() {
                 focused && styles.cardFocusedHighVis,
               ]}
             >
-              <Ionicons name="logo-youtube" size={20} color="#FF0000" />
-              <Text style={[styles.bottomCardText, { fontSize: Math.round(11 * tvScale) }]}>
+              <Ionicons name="logo-youtube" size={18} color="#FF0000" />
+              <Text style={[styles.bottomCardText, { fontSize: Math.round(10.5 * tvScale) }]}>
                 YOUTUBE
               </Text>
             </Pressable>
@@ -885,11 +884,11 @@ export default function HomeTab() {
                 focused && styles.cardFocusedHighVis,
               ]}
             >
-              <Ionicons name="play-circle-outline" size={20} color="#E9C46A" />
+              <Ionicons name="play-circle-outline" size={18} color="#E9C46A" />
               <Text
                 style={[
                   styles.bottomCardText,
-                  { color: "#E9C46A", fontSize: Math.round(11 * tvScale) },
+                  { color: "#E9C46A", fontSize: Math.round(10.5 * tvScale) },
                 ]}
               >
                 CONTINUAR
@@ -900,7 +899,7 @@ export default function HomeTab() {
               <Text
                 style={[
                   styles.premiumLabel,
-                  { fontSize: Math.round(12 * tvScale) },
+                  { fontSize: Math.round(11.5 * tvScale) },
                   isTestAccount && { color: "#E76F51" },
                 ]}
               >
@@ -1710,12 +1709,12 @@ export default function HomeTab() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 24, paddingVertical: 14 },
+  root: { flex: 1, paddingHorizontal: 24, paddingVertical: 12 },
   tvHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 10,
+    marginBottom: 8,
   },
   headerLeft: { flexDirection: "row", alignItems: "center", gap: 10 },
   headerIconBtn: { padding: 6, borderRadius: 8, borderWidth: 2, borderColor: "transparent" },
@@ -1750,9 +1749,9 @@ const styles = StyleSheet.create({
 
   mainLayoutContainer: { flex: 1, flexDirection: "row", gap: 16 },
   leftContainer: { flex: 1, justifyContent: "space-between" },
-  dynamicRowSection: { marginBottom: 4 },
-  sectionCategoryTitle: { color: "#FFF", fontSize: 13, fontWeight: "800", marginBottom: 4 },
-  tickerWrapper: { height: 138, overflow: "hidden", borderRadius: 12 },
+  dynamicRowSection: { marginBottom: 2 },
+  sectionCategoryTitle: { color: "#FFF", fontSize: 13, fontWeight: "800", marginBottom: 3 },
+  tickerWrapper: { height: 122, overflow: "hidden", borderRadius: 12 },
   tickerTrack: { flexDirection: "row", gap: 12, paddingVertical: 4 },
   tickerCard: {
     borderRadius: 10,
@@ -1769,23 +1768,24 @@ const styles = StyleSheet.create({
     right: 0,
     backgroundColor: "rgba(0,0,0,0.85)",
     paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingVertical: 3,
   },
   tickerTitle: { color: "#FFF", fontSize: 10, fontWeight: "800", textAlign: "center" },
 
   bottomBarBelow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    flexWrap: "wrap",
+    gap: 8,
     marginTop: 4,
   },
   bottomCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
     backgroundColor: "#152E3B",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 2,
     borderColor: "transparent",
