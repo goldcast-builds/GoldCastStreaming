@@ -6,7 +6,6 @@ import {
   Text,
   Pressable,
   Modal,
-  Linking,
 } from "react-native";
 import { Image } from "expo-image";
 import { WebView } from "react-native-webview";
@@ -26,6 +25,8 @@ interface CandidateVideo {
   title: string;
   score: number;
 }
+
+type PlayerMode = "standard" | "nocookie";
 
 const THUMB_VARIANTS = ["hqdefault.jpg", "mqdefault.jpg", "0.jpg"] as const;
 
@@ -92,12 +93,55 @@ function extractYouTubeId(raw?: string | null): string | null {
   return match?.[1] ?? null;
 }
 
-function buildTrailerPlayerUrl(videoId: string): string {
-  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-}
+function buildEmbedHtml(videoId: string, mode: PlayerMode): string {
+  const host =
+    mode === "nocookie" ? "https://www.youtube-nocookie.com" : "https://www.youtube.com";
+  const src = `${host}/embed/${encodeURIComponent(
+    videoId
+  )}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3`;
 
-function buildNormalSearchUrl(query: string): string {
-  return `https://m.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        background-color: #000000;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .player-wrap {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        background: #000;
+      }
+      iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="player-wrap">
+      <iframe
+        src="${src}"
+        title="Trailer"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+        allowfullscreen
+      ></iframe>
+    </div>
+  </body>
+</html>`;
 }
 
 function extractSearchCandidates(htmlText: string): Array<{ videoId: string; videoTitle: string }> {
@@ -217,6 +261,7 @@ export function TrailerPreviewBox({
   const [thumbVariantIndex, setThumbVariantIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [playerVisible, setPlayerVisible] = useState(false);
+  const [playerMode, setPlayerMode] = useState<PlayerMode>("standard");
 
   useEffect(() => {
     if (lastMediaKeyRef.current !== mediaKey) {
@@ -224,6 +269,7 @@ export function TrailerPreviewBox({
       setCurrentIndex(0);
       setThumbVariantIndex(0);
       setPlayerVisible(false);
+      setPlayerMode("standard");
       setCandidates(
         initialKey ? [{ videoId: initialKey, title: `${title} Trailer`, score: 100 }] : []
       );
@@ -332,17 +378,14 @@ export function TrailerPreviewBox({
     setThumbVariantIndex((prev) => prev + 1);
   }, []);
 
-  const cleanQuery = `${cleanMediaTitle(title) || title.trim()} trailer oficial`;
-  const targetUrl = activeVideoId
-    ? buildTrailerPlayerUrl(activeVideoId)
-    : buildNormalSearchUrl(cleanQuery);
-
   const handleOpenTrailer = useCallback(() => {
+    setPlayerMode("standard");
     setPlayerVisible(true);
   }, []);
 
   const handleReportIncorrect = useCallback(() => {
     if (candidates.length <= 1) {
+      setPlayerMode("standard");
       setPlayerVisible(true);
       return;
     }
@@ -351,9 +394,11 @@ export function TrailerPreviewBox({
 
   const handleOpenWithoutAds = useCallback(() => {
     if (!activeVideoId) return;
-    const hyphenUrl = `https://www.yout-ube.com/watch?v=${activeVideoId}`;
-    Linking.openURL(hyphenUrl).catch(() => {});
+    setPlayerMode("nocookie");
+    setPlayerVisible(true);
   }, [activeVideoId]);
+
+  const embedHtml = activeVideoId ? buildEmbedHtml(activeVideoId, playerMode) : "";
 
   return (
     <View style={styles.wrapper}>
@@ -388,27 +433,29 @@ export function TrailerPreviewBox({
                 pointerEvents="none"
                 onError={handleThumbError}
               />
-            ) : (
-              <View pointerEvents="none" style={styles.fallbackBg}>
-                <Ionicons name="videocam-outline" size={26} color={colors.gold} />
-                <Text style={styles.fallbackTitle} numberOfLines={1}>
-                  {title}
-                </Text>
-                <Text style={styles.fallbackSub} numberOfLines={1}>
-                  {year ? `${year} • ` : ""}Toque para abrir
-                </Text>
-              </View>
-            )}
+            ) : null}
 
             <View pointerEvents="none" style={styles.thumbOverlay} />
 
-            <View pointerEvents="none" style={styles.playCircle}>
-              <Ionicons name="play" size={22} color="#000" />
+            <View pointerEvents="none" style={styles.cardCenterInfo}>
+              <View style={styles.playCircle}>
+                <Ionicons name="play" size={20} color="#000" />
+              </View>
+              <Text style={styles.cardTitle} numberOfLines={1}>
+                {title}
+              </Text>
+              <Text style={styles.cardSub} numberOfLines={1}>
+                {candidates.length > 0
+                  ? `Opção ${currentIndex + 1}/${candidates.length} • Toque para ver`
+                  : year
+                  ? `${year} • Toque para ver`
+                  : "Toque para ver"}
+              </Text>
             </View>
 
             <View pointerEvents="none" style={styles.adFreePill}>
               <Text style={styles.adFreePillText}>
-                {activeVideoId ? "REPRODUZIR TRAILER" : "BUSCAR NO YOUTUBE"}
+                {activeVideoId ? "REPRODUZIR TRAILER" : "BUSCAR TRAILER"}
               </Text>
             </View>
           </>
@@ -456,9 +503,14 @@ export function TrailerPreviewBox({
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle} numberOfLines={1}>
-                {activeCandidate?.title || title}
-              </Text>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  {activeCandidate?.title || title}
+                </Text>
+                <Text style={styles.modalModeTag}>
+                  {playerMode === "nocookie" ? "Modo Sem Propaganda (No-Cookie)" : "Player de Trailer"}
+                </Text>
+              </View>
               <Pressable
                 focusable={true}
                 accessible={true}
@@ -471,17 +523,28 @@ export function TrailerPreviewBox({
               </Pressable>
             </View>
 
-            {playerVisible && (
-              <WebView
-                source={{ uri: targetUrl }}
-                style={styles.webview}
-                javaScriptEnabled={true}
-                domStorageEnabled={true}
-                allowsInlineMediaPlayback={true}
-                mediaPlaybackRequiresUserAction={false}
-                scalesPageToFit={true}
-              />
-            )}
+            <View style={styles.playerFrame}>
+              {playerVisible && activeVideoId ? (
+                <WebView
+                  key={`${activeVideoId}-${playerMode}`}
+                  source={{ html: embedHtml, baseUrl: "https://www.youtube-nocookie.com" }}
+                  style={styles.webview}
+                  scrollEnabled={false}
+                  bounces={false}
+                  javaScriptEnabled={true}
+                  domStorageEnabled={true}
+                  allowsInlineMediaPlayback={true}
+                  mediaPlaybackRequiresUserAction={false}
+                  setSupportMultipleWindows={false}
+                />
+              ) : (
+                <View style={styles.emptyPlayerBox}>
+                  <Text style={styles.emptyPlayerText}>
+                    Nenhum vídeo encontrado para exibir no player.
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
         </View>
       </Modal>
@@ -521,7 +584,7 @@ const styles = StyleSheet.create({
     height: 145,
     borderRadius: 12,
     overflow: "hidden",
-    backgroundColor: "#1D3547",
+    backgroundColor: "#141C26",
     borderWidth: 2,
     borderColor: "rgba(233, 196, 106, 0.45)",
     alignItems: "center",
@@ -534,41 +597,40 @@ const styles = StyleSheet.create({
   thumbImage: {
     ...StyleSheet.absoluteFillObject,
   },
-  fallbackBg: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#1D3547",
-    paddingHorizontal: 14,
-    paddingBottom: 22,
-    gap: 4,
-  },
-  fallbackTitle: {
-    color: "#FFF",
-    fontSize: 12.5,
-    fontWeight: "800",
-    textAlign: "center",
-  },
-  fallbackSub: {
-    color: "#D1D5DB",
-    fontSize: 10.5,
-    fontWeight: "700",
-  },
   thumbOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(0,0,0,0.28)",
+    backgroundColor: "rgba(10, 15, 22, 0.52)",
+  },
+  cardCenterInfo: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    paddingBottom: 14,
+    gap: 4,
   },
   playCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: colors.gold,
     alignItems: "center",
     justifyContent: "center",
   },
+  cardTitle: {
+    color: "#FFF",
+    fontSize: 12,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  cardSub: {
+    color: "#E5E7EB",
+    fontSize: 10,
+    fontWeight: "600",
+    textAlign: "center",
+  },
   adFreePill: {
     position: "absolute",
-    bottom: 8,
+    bottom: 7,
     backgroundColor: "rgba(0,0,0,0.85)",
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -642,7 +704,6 @@ const styles = StyleSheet.create({
   modalBox: {
     width: "100%",
     maxWidth: 860,
-    height: "82%",
     backgroundColor: "#11161F",
     borderRadius: 14,
     overflow: "hidden",
@@ -650,9 +711,10 @@ const styles = StyleSheet.create({
     borderColor: colors.gold,
   },
   modalHeader: {
-    height: 48,
+    minHeight: 50,
     backgroundColor: "#0B0E14",
     paddingHorizontal: 14,
+    paddingVertical: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -662,7 +724,11 @@ const styles = StyleSheet.create({
     color: colors.gold,
     fontSize: 12.5,
     fontWeight: "900",
-    flex: 1,
+  },
+  modalModeTag: {
+    color: "#9CA3AF",
+    fontSize: 10,
+    fontWeight: "700",
   },
   closeBtn: {
     flexDirection: "row",
@@ -684,8 +750,25 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "800",
   },
+  playerFrame: {
+    width: "100%",
+    aspectRatio: 16 / 9,
+    maxHeight: "76%",
+    backgroundColor: "#000",
+  },
   webview: {
     flex: 1,
     backgroundColor: "#000",
+  },
+  emptyPlayerBox: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  emptyPlayerText: {
+    color: "#9CA3AF",
+    fontSize: 13,
+    textAlign: "center",
   },
 });
