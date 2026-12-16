@@ -20,6 +20,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import YoutubePlayer from "react-native-youtube-iframe";
 import { useSession } from "../../src/store/session";
 import { xtream } from "../../src/services/xtream";
+import { DailyUpdatesButton } from "../../src/components/DailyUpdatesButton";
 
 type MatchStatus = "AO VIVO" | "EM BREVE" | "ENCERRADO";
 type FilterTab = "todos" | "ao_vivo" | "proximos";
@@ -839,6 +840,9 @@ export default function HomeTab() {
               </Animated.View>
             </View>
           </View>
+
+          {/* ATUALIZAÇÃO DIÁRIA ABAIXO DE SÉRIES */}
+          <DailyUpdatesButton />
 
           {/* BARRA INFERIOR DE BOTÕES */}
           <View style={styles.bottomBarBelow}>
